@@ -1,0 +1,24 @@
+# WMX3 single-axis motion in simulation
+
+This C++ sample compares absolute positioning, issuing a return after `Wait`, and arming the return on the engine's `AxisIdle` trigger. It checks the loaded platform before starting communication and requires Simulation as the only platform.
+
+Use Windows, WMX3 3.7.0.0 Windows Edition with Simulation selected, and an x64 Visual Studio Developer PowerShell with the **Desktop development with C++** workload and Windows SDK installed. Stop any existing WMX3 communication session before running the sample.
+
+```powershell
+.\build.ps1
+$sdk = 'C:\Program Files\SoftServo\WMX3'
+.\build\motion.exe $sdk position position.csv
+.\build\motion.exe $sdk wait wait.csv
+.\build\motion.exe $sdk trigger trigger.csv
+```
+
+Pass `-Wmx3Sdk` to the build script if the SDK is elsewhere, and pass the same SDK path when running the executable. Keep the copied `IMDll.dll` beside the executable. Use new file names when repeating a run. An aborted capture can leave a `.partial` file for inspection.
+
+The engine memory log supplies the cycle number, command and feedback positions, command velocity, and Idle flag. Each trace starts relative to its own initial command position. The code checks for buffer overflow, missed cycles and the expected endpoint.
+
+To make an interactive recording from the three CSV files, use Python:
+
+```powershell
+python -m pip install rerun-sdk==0.27.2
+python to_rrd.py . comparison.rrd
+```
