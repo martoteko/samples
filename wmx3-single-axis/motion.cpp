@@ -43,6 +43,8 @@ struct Session {
     bool servo = false;
     bool buffer = false;
     bool recording = false;
+    bool feedback_configured = false;
+    Config::FeedbackParam original_feedback;
 
     ~Session() {
         if (servo) {
@@ -51,6 +53,9 @@ struct Session {
         }
         if (recording) report_cleanup(log.StopMemoryLog(channel), "Stop memory log");
         if (buffer) report_cleanup(log.CloseMemoryLogBuffer(channel), "Close memory log");
+        if (feedback_configured) {
+            report_cleanup(core.config->SetFeedbackParam(axis, &original_feedback), "Restore feedback parameters");
+        }
         if (communicating) report_cleanup(api.StopCommunication(timeout_ms), "Stop communication");
         if (opened) report_cleanup(api.CloseDevice(), "Close device");
     }
@@ -104,6 +109,16 @@ struct Session {
     }
 
     void capture(const std::wstring& mode, std::ostream& csv) {
+        if (mode == L"status") {
+            check(core.config->GetFeedbackParam(axis, &original_feedback), "GetFeedbackParam");
+            auto feedback = original_feedback;
+            feedback.inPosWidth = 20;
+            feedback.posSetWidth = 1;
+            feedback.delayedPosSetWidth = 1;
+            feedback.delayedPosSetMilliseconds = 20;
+            check(core.config->SetFeedbackParam(axis, &feedback), "SetFeedbackParam");
+            feedback_configured = true;
+        }
         CoreMotionStatus initial;
         check(core.GetStatus(&initial), "GetStatus");
         const double origin = initial.axesStatus[axis].posCmd;
@@ -119,7 +134,11 @@ struct Session {
 
         std::this_thread::sleep_for(30ms);
         move(mode, origin);
-        csv << "cycle,cycle_ms,command,feedback,velocity,op_state,detail_op_state\n" << std::setprecision(17);
+        csv << "cycle,cycle_ms,command,feedback,velocity,op_state,detail_op_state";
+        if (mode == L"status") {
+            csv << ",in_pos,distribution_end,pos_set,delayed_pos_set";
+        }
+        csv << '\n' << std::setprecision(17);
         auto data = std::make_unique<MemoryLogData>();
         long long previous = -1;
         int count = 0;
@@ -143,8 +162,12 @@ struct Session {
                     ++count;
                     csv << previous << ',' << initial.cycleTimeMilliseconds[0] << ','
                         << sample.commandPos - origin << ',' << sample.feedbackPos - origin << ','
-                        << sample.commandVelocity << ',' << sample.opState << ',' << sample.detailOpState
-                        << '\n';
+                        << sample.commandVelocity << ',' << sample.opState << ',' << sample.detailOpState;
+                    if (mode == L"status") {
+                        csv << ',' << sample.inPosFlag << ',' << sample.commandDistributionEndFlag
+                            << ',' << sample.posSetFlag << ',' << sample.delayedPosSetFlag;
+                    }
+                    csv << '\n';
                 }
             } while (data->count == constants::maxMemLogDataSize);
         }
@@ -154,8 +177,8 @@ struct Session {
         CoreMotionStatus final;
         check(core.GetStatus(&final), "GetStatus final");
         const auto& state = final.axesStatus[axis];
-        const double target = origin + (mode == L"position" ? distance : 0);
-        if (!reached_peak || (mode != L"position" && !reversed) ||
+        const double target = origin + ((mode == L"position" || mode == L"status") ? distance : 0);
+        if (!reached_peak || (mode != L"position" && mode != L"status" && !reversed) ||
             state.opState != OperationState::Idle || std::abs(state.posCmd - target) > 0.01) {
             throw std::runtime_error("The recorded motion did not complete as expected");
         }
@@ -166,12 +189,12 @@ struct Session {
 
 int wmain(int argc, wchar_t** argv) {
     if (argc != 4) {
-        std::cerr << "Usage: motion.exe <SDK directory> <position|wait|trigger> <new CSV>\n";
+        std::cerr << "Usage: motion.exe <SDK directory> <position|wait|trigger|status> <new CSV>\n";
         return 2;
     }
     try {
         const std::wstring mode = argv[2];
-        if (mode != L"position" && mode != L"wait" && mode != L"trigger") {
+        if (mode != L"position" && mode != L"wait" && mode != L"trigger" && mode != L"status") {
             throw std::runtime_error("Unknown mode");
         }
         const std::filesystem::path output = argv[3];

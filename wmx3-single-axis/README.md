@@ -22,3 +22,18 @@ To make an interactive recording from the three CSV files, use Python:
 python -m pip install rerun-sdk==0.47.0
 python to_rrd.py . comparison-states.rrd
 ```
+
+## Position completion flags
+
+With the same SDK and Simulation setup, run:
+
+```powershell
+.\build\motion.exe $sdk status position-status.csv
+python to_status_rrd.py position-status.csv position-status.rrd
+```
+
+The status mode moves axis 0 once. It sets tolerances of 20 for InPos and 1
+for PosSet and DelayedPosSet, with a DelayedPosSet delay of 20 ms.
+It restores the original feedback parameters at exit. The CSV includes
+InPos, CmdDistributionEnd, PosSet, and DelayedPosSet from the same memory-log
+frame as the positions and operation state.
