@@ -1,4 +1,4 @@
-"""Convert three WMX3 simulation CSVs using rerun-sdk==0.27.2."""
+"""Convert the C++ simulation CSVs using rerun-sdk==0.47.0."""
 import argparse
 import csv
 from pathlib import Path
@@ -7,10 +7,23 @@ import numpy as np
 import rerun as rr
 import rerun.blueprint as bp
 
+MODES = (
+    ("position", "1. One-way positioning"),
+    ("wait", "2. Round trip: app issues return after Wait"),
+    ("trigger", "3. Round trip: engine starts AxisIdle return"),
+)
+STATES = {
+    "OpState": ("op_state", {0: "Idle", 1: "Pos", 6: "Stop"}),
+    "DetailOpState": ("detail_op_state", {
+        0: "Idle", 200: "Pos", 201: "Pos_OverrideSetup",
+        202: "Pos_WaitingForTrigger", 700: "Stop",
+    }),
+    }
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path, help="Contains position.csv, wait.csv and trigger.csv")
+    parser.add_argument("directory", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     if args.output.exists():
@@ -18,38 +31,58 @@ def main():
 
     rr.init("WMX3 single-axis simulation")
     rr.save(args.output)
-    rr.send_blueprint(bp.Blueprint(bp.Horizontal(*[
-        bp.Vertical(*[
-            bp.TimeSeriesView(name=signal.capitalize(), origin=f"/{mode}/{signal}")
-            for signal in ("position", "velocity", "idle")
-        ], name=title)
-        for mode, title in (("position", "Positioning"), ("wait", "Wait"), ("trigger", "AxisIdle trigger"))
-    ])))
+    axis = bp.TimeAxis(link="LinkToGlobal")
+    rr.send_blueprint(bp.Blueprint(
+        bp.Horizontal(*[
+            bp.Vertical(
+                bp.TimeSeriesView(name=f"{title} | Position", origin=f"/{mode}/position", axis_x=axis),
+                bp.TimeSeriesView(name=f"{title} | Command velocity", origin=f"/{mode}/velocity", axis_x=axis),
+                bp.StateTimelineView(name=f"{title} | Axis states", origin=f"/{mode}/state", time_view=axis),
+            )
+            for mode, title in MODES
+        ]),
+        bp.TimePanel(timeline="since_outbound_start"),
+    ))
 
-    for mode in ("position", "wait", "trigger"):
+    for mode, _ in MODES:
         with (args.directory / f"{mode}.csv").open(newline="", encoding="utf-8") as source:
             rows = list(csv.DictReader(source))
         cycles = np.array([int(row["cycle"]) for row in rows])
         if len(cycles) < 2 or not np.all(np.diff(cycles) == 1):
             raise ValueError(f"{mode}: empty or discontinuous engine trace")
         velocity = np.array([float(row["velocity"]) for row in rows])
-        first_motion = np.flatnonzero(velocity > 0.001)[0]
+        outbound = np.flatnonzero(velocity > 0.001)
+        if not len(outbound):
+            raise ValueError(f"{mode}: no outbound movement")
         cycle_ms = float(rows[0]["cycle_ms"])
-        time = rr.TimeColumn("since_outbound_start", duration=(cycles - cycles[first_motion]) * cycle_ms / 1000)
-        for field, path, color in (
-            ("command", "position/command", [240, 112, 30]),
-            ("feedback", "position/feedback", [42, 167, 224]),
-            ("velocity", "velocity/command", [240, 112, 30]),
-            ("idle", "idle/state", [90, 186, 90]),
+        seconds = (cycles - cycles[outbound[0]]) * cycle_ms / 1000
+
+        def indexes(indices):
+            return [
+                rr.TimeColumn("since_outbound_start", duration=seconds[indices]),
+                rr.TimeColumn("cycle_counter", sequence=cycles[indices]),
+            ]
+
+        for field, path, label, color in (
+            ("command", "position/command", "Command position", [240, 112, 30]),
+            ("feedback", "position/feedback", "Feedback position", [42, 167, 224]),
+            ("velocity", "velocity/command", "Command velocity", [240, 112, 30]),
         ):
             entity = f"{mode}/{path}"
-            rr.log(entity, rr.SeriesLines(names=field, colors=color), static=True)
-            rr.send_columns(entity, indexes=[time], columns=rr.Scalars.columns(
+            rr.log(entity, rr.SeriesLines(names=label, colors=color), static=True)
+            rr.send_columns(entity, indexes=indexes(slice(None)), columns=rr.Scalars.columns(
                 scalars=[float(row[field]) for row in rows]
             ))
+        for lane, (field, labels) in STATES.items():
+            values = np.array([int(row[field]) for row in rows])
+            transitions = np.r_[0, np.flatnonzero(np.diff(values)) + 1]
+            rr.send_columns(f"{mode}/state/{lane}", indexes=indexes(transitions),
+                            columns=rr.StateChange.columns(state=[
+                                f"{labels.get(value, 'Unknown')} ({value})" for value in values[transitions]
+                            ]))
         reverse = np.flatnonzero(velocity < -0.001)
         if len(reverse):
-            last_out = np.flatnonzero(velocity[:reverse[0]] > 0.001)[-1]
+            last_out = outbound[outbound < reverse[0]][-1]
             print(f"{mode}: {(cycles[reverse[0]] - cycles[last_out]) * cycle_ms:g} ms between moving samples")
     rr.get_global_data_recording().flush()
 

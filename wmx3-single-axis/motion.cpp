@@ -119,7 +119,7 @@ struct Session {
 
         std::this_thread::sleep_for(30ms);
         move(mode, origin);
-        csv << "cycle,cycle_ms,command,feedback,velocity,idle\n" << std::setprecision(17);
+        csv << "cycle,cycle_ms,command,feedback,velocity,op_state,detail_op_state\n" << std::setprecision(17);
         auto data = std::make_unique<MemoryLogData>();
         long long previous = -1;
         int count = 0;
@@ -143,7 +143,7 @@ struct Session {
                     ++count;
                     csv << previous << ',' << initial.cycleTimeMilliseconds[0] << ','
                         << sample.commandPos - origin << ',' << sample.feedbackPos - origin << ','
-                        << sample.commandVelocity << ',' << (sample.opState == OperationState::Idle)
+                        << sample.commandVelocity << ',' << sample.opState << ',' << sample.detailOpState
                         << '\n';
                 }
             } while (data->count == constants::maxMemLogDataSize);

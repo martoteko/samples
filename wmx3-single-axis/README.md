@@ -14,11 +14,11 @@ $sdk = 'C:\Program Files\SoftServo\WMX3'
 
 Pass `-Wmx3Sdk` to the build script if the SDK is elsewhere, and pass the same SDK path when running the executable. Keep the copied `IMDll.dll` beside the executable. Use new file names when repeating a run. An aborted capture can leave a `.partial` file for inspection.
 
-The engine memory log supplies the cycle number, command and feedback positions, command velocity, and Idle flag. Each trace starts relative to its own initial command position. The code checks for buffer overflow, missed cycles and the expected endpoint.
+The engine memory log supplies the cycle number, command and feedback positions, command velocity, and both operation state codes. Each trace starts relative to its own initial command position. The code checks for buffer overflow, missed cycles and the expected endpoint.
 
 To make an interactive recording from the three CSV files, use Python:
 
 ```powershell
-python -m pip install rerun-sdk==0.27.2
-python to_rrd.py . comparison.rrd
+python -m pip install rerun-sdk==0.47.0
+python to_rrd.py . comparison-states.rrd
 ```
