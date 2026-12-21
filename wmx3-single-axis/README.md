@@ -49,3 +49,16 @@ The sample uses the same value for deceleration. Position units are user units.
 .\build\motion.exe $sdk position acceleration.csv 4000 80000
 python to_profile_rrd.py . comparison-profile.rrd
 ```
+
+## Two-axis start and arrival
+
+Use WMX3 Simulation with axes 0 and 1 and the AdvancedMotion module enabled.
+Both modes move axis 0 by 1000 and axis 1 by 500. Batch StartPos starts two
+independent moves. StartCoordinatedPos fits the second axis to the first
+axis's duration. Both axes are recorded in the same memory-log frame.
+
+```powershell
+.\build\motion.exe $sdk paired paired.csv
+.\build\motion.exe $sdk coordinated coordinated.csv
+python to_two_axis_rrd.py . two-axis.rrd
+```

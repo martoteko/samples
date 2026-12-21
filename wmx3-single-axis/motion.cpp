@@ -1,5 +1,6 @@
 #include <WMX3Api.h>
 #include <CoreMotionApi.h>
+#include <AdvancedMotionApi.h>
 #include <LogApi.h>
 
 #include <chrono>
@@ -18,6 +19,8 @@ using namespace std::chrono_literals;
 
 namespace {
 constexpr int axis = 0;
+constexpr int follower = 1;
+constexpr double follower_distance = 500;
 constexpr unsigned channel = 0;
 constexpr unsigned timeout_ms = 3000;
 constexpr double distance = 1000;
@@ -41,12 +44,17 @@ struct Session {
     bool opened = false;
     bool communicating = false;
     bool servo = false;
+    bool follower_servo = false;
     bool buffer = false;
     bool recording = false;
     bool feedback_configured = false;
     Config::FeedbackParam original_feedback;
 
     ~Session() {
+        if (follower_servo) {
+            report_cleanup(core.motion->Stop(follower), "Stop axis 1");
+            report_cleanup(core.axisControl->SetServoOn(follower, false, timeout_ms), "Servo off axis 1");
+        }
         if (servo) {
             report_cleanup(core.motion->Stop(axis), "Stop");
             report_cleanup(core.axisControl->SetServoOn(axis, false, timeout_ms), "Servo off");
@@ -109,6 +117,11 @@ struct Session {
     }
 
     void capture(const std::wstring& mode, std::ostream& csv, double velocity, double acceleration) {
+        const bool two_axes = mode == L"paired" || mode == L"coordinated";
+        if (two_axes) {
+            check(core.axisControl->SetServoOn(follower, true, timeout_ms), "Servo on axis 1");
+            follower_servo = true;
+        }
         if (mode == L"status") {
             check(core.config->GetFeedbackParam(axis, &original_feedback), "GetFeedbackParam");
             auto feedback = original_feedback;
@@ -122,9 +135,14 @@ struct Session {
         CoreMotionStatus initial;
         check(core.GetStatus(&initial), "GetStatus");
         const double origin = initial.axesStatus[axis].posCmd;
+        const double follower_origin = initial.axesStatus[follower].posCmd;
         AxisSelection axes;
         axes.axisCount = 1;
         axes.axis[0] = axis;
+        if (two_axes) {
+            axes.axisCount = 2;
+            axes.axis[1] = follower;
+        }
         MemoryLogOptions options;
         check(log.OpenMemoryLogBuffer(channel), "OpenMemoryLogBuffer");
         buffer = true;
@@ -133,10 +151,34 @@ struct Session {
         recording = true;
 
         std::this_thread::sleep_for(30ms);
-        move(mode, origin, velocity, acceleration);
+        if (two_axes) {
+            const auto profile = Profile::SetupTrapezoidal(velocity, acceleration, acceleration);
+            if (mode == L"paired") {
+                Motion::PosCommand commands[] = {
+                    {axis, origin + distance, profile},
+                    {follower, follower_origin + follower_distance, profile},
+                };
+                check(core.motion->StartPos(2, commands), "Start both position commands");
+            } else {
+                AdvancedMotion advanced(&api);
+                AdvMotion::CoordinatedPosCommand command;
+                command.posCommand.axis = axis;
+                command.posCommand.target = origin + distance;
+                command.posCommand.profile = profile;
+                command.axis2 = follower;
+                command.axis2Target = follower_origin + follower_distance;
+                command.axis2SmoothRatio = 0;
+                check(advanced.advMotion->StartCoordinatedPos(&command), "Start coordinated positioning");
+            }
+        } else {
+            move(mode, origin, velocity, acceleration);
+        }
         csv << "cycle,cycle_ms,command,feedback,velocity,op_state,detail_op_state";
         if (mode == L"status") {
             csv << ",in_pos,distribution_end,pos_set,delayed_pos_set";
+        }
+        if (two_axes) {
+            csv << ",axis1_command,axis1_feedback,axis1_velocity,axis1_op_state,axis1_detail_op_state";
         }
         csv << '\n' << std::setprecision(17);
         auto data = std::make_unique<MemoryLogData>();
@@ -167,6 +209,12 @@ struct Session {
                         csv << ',' << sample.inPosFlag << ',' << sample.commandDistributionEndFlag
                             << ',' << sample.posSetFlag << ',' << sample.delayedPosSetFlag;
                     }
+                    if (two_axes) {
+                        const auto& second = frame.logAxisData[1];
+                        csv << ',' << second.commandPos - follower_origin
+                            << ',' << second.feedbackPos - follower_origin
+                            << ',' << second.commandVelocity << ',' << second.opState << ',' << second.detailOpState;
+                    }
                     csv << '\n';
                 }
             } while (data->count == constants::maxMemLogDataSize);
@@ -177,10 +225,18 @@ struct Session {
         CoreMotionStatus final;
         check(core.GetStatus(&final), "GetStatus final");
         const auto& state = final.axesStatus[axis];
-        const double target = origin + ((mode == L"position" || mode == L"status") ? distance : 0);
-        if (!reached_peak || (mode != L"position" && mode != L"status" && !reversed) ||
+        const bool round_trip = mode == L"wait" || mode == L"trigger";
+        const double target = origin + (round_trip ? 0 : distance);
+        if (!reached_peak || (round_trip && !reversed) ||
             state.opState != OperationState::Idle || std::abs(state.posCmd - target) > 0.01) {
             throw std::runtime_error("The recorded motion did not complete as expected");
+        }
+        if (two_axes) {
+            const auto& second = final.axesStatus[follower];
+            if (second.opState != OperationState::Idle ||
+                std::abs(second.posCmd - (follower_origin + follower_distance)) > 0.01) {
+                throw std::runtime_error("Axis 1 did not finish at its target");
+            }
         }
         std::cout << "Captured " << count << " cycles\n";
     }
@@ -189,12 +245,13 @@ struct Session {
 
 int wmain(int argc, wchar_t** argv) {
     if (argc != 4 && argc != 6) {
-        std::cerr << "Usage: motion.exe <SDK directory> <position|wait|trigger|status> <new CSV> [velocity acceleration]\n";
+        std::cerr << "Usage: motion.exe <SDK directory> <position|wait|trigger|status|paired|coordinated> <new CSV> [velocity acceleration]\n";
         return 2;
     }
     try {
         const std::wstring mode = argv[2];
-        if (mode != L"position" && mode != L"wait" && mode != L"trigger" && mode != L"status") {
+        if (mode != L"position" && mode != L"wait" && mode != L"trigger" && mode != L"status" &&
+            mode != L"paired" && mode != L"coordinated") {
             throw std::runtime_error("Unknown mode");
         }
         double velocity = 4000;
