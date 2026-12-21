@@ -88,8 +88,8 @@ struct Session {
         servo = true;
     }
 
-    void move(const std::wstring& mode, double origin) {
-        const auto profile = Profile::SetupTrapezoidal(4000, 40000, 40000);
+    void move(const std::wstring& mode, double origin, double velocity, double acceleration) {
+        const auto profile = Profile::SetupTrapezoidal(velocity, acceleration, acceleration);
         Motion::PosCommand outbound(axis, origin + distance, profile);
         Motion::PosCommand inbound(axis, origin, profile);
         check(core.motion->StartPos(&outbound), "Start outbound");
@@ -108,7 +108,7 @@ struct Session {
         }
     }
 
-    void capture(const std::wstring& mode, std::ostream& csv) {
+    void capture(const std::wstring& mode, std::ostream& csv, double velocity, double acceleration) {
         if (mode == L"status") {
             check(core.config->GetFeedbackParam(axis, &original_feedback), "GetFeedbackParam");
             auto feedback = original_feedback;
@@ -133,7 +133,7 @@ struct Session {
         recording = true;
 
         std::this_thread::sleep_for(30ms);
-        move(mode, origin);
+        move(mode, origin, velocity, acceleration);
         csv << "cycle,cycle_ms,command,feedback,velocity,op_state,detail_op_state";
         if (mode == L"status") {
             csv << ",in_pos,distribution_end,pos_set,delayed_pos_set";
@@ -188,14 +188,29 @@ struct Session {
 }
 
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 4) {
-        std::cerr << "Usage: motion.exe <SDK directory> <position|wait|trigger|status> <new CSV>\n";
+    if (argc != 4 && argc != 6) {
+        std::cerr << "Usage: motion.exe <SDK directory> <position|wait|trigger|status> <new CSV> [velocity acceleration]\n";
         return 2;
     }
     try {
         const std::wstring mode = argv[2];
         if (mode != L"position" && mode != L"wait" && mode != L"trigger" && mode != L"status") {
             throw std::runtime_error("Unknown mode");
+        }
+        double velocity = 4000;
+        double acceleration = 40000;
+        if (argc == 6) {
+            if (mode != L"position") throw std::runtime_error("Profile options require position mode");
+            const auto positive = [](const std::wstring& input) {
+                std::size_t end = 0;
+                const double value = std::stod(input, &end);
+                if (end != input.size() || !std::isfinite(value) || value <= 0) {
+                    throw std::runtime_error("Velocity and acceleration must be positive finite numbers");
+                }
+                return value;
+            };
+            velocity = positive(argv[4]);
+            acceleration = positive(argv[5]);
         }
         const std::filesystem::path output = argv[3];
         auto temporary = output;
@@ -208,7 +223,7 @@ int wmain(int argc, wchar_t** argv) {
         {
             Session session;
             session.open(std::filesystem::absolute(argv[1]));
-            session.capture(mode, csv);
+            session.capture(mode, csv, velocity, acceleration);
         }
         csv.close();
         if (!csv) throw std::runtime_error("Cannot write CSV");

@@ -37,3 +37,15 @@ for PosSet and DelayedPosSet, with a DelayedPosSet delay of 20 ms.
 It restores the original feedback parameters at exit. The CSV includes
 InPos, CmdDistributionEnd, PosSet, and DelayedPosSet from the same memory-log
 frame as the positions and operation state.
+
+## Speed and acceleration comparison
+
+The optional position-mode arguments are the velocity and the acceleration.
+The sample uses the same value for deceleration. Position units are user units.
+
+```powershell
+.\build\motion.exe $sdk position baseline.csv 4000 40000
+.\build\motion.exe $sdk position speed.csv 8000 40000
+.\build\motion.exe $sdk position acceleration.csv 4000 80000
+python to_profile_rrd.py . comparison-profile.rrd
+```
