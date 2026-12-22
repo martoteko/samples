@@ -112,3 +112,25 @@ before Stop and StartPos.
 .\build\motion.exe $sdk stop-decel stop-decel.csv
 python to_stop_rrd.py . comparison.rrd
 ```
+
+## Further comparisons in Simulation
+
+Run each mode with a new CSV destination. The signal modes use simulated
+output byte 0 bit 0 and restore its initial value when the session closes.
+The limit modes temporarily select AxisLimit for axis 0.
+
+| Case | Modes | Output names for Rerun |
+| --- | --- | --- |
+| override | retarget-close, retarget-passed | retarget-close.csv, retarget-passed.csv |
+| zigzag | zigzag-long, zigzag-short | zigzag-long.csv, zigzag-short.csv |
+| signal | signal-app, signal-engine | signal-app-1.csv, signal-engine-1.csv |
+| limit | linear-free, linear-limit | linear-free.csv, linear-limit.csv |
+
+Repeat the signal modes with a fresh filename for each trial. The Viewer
+recording shows the first trial. Compare later trials using their CSVs.
+
+```powershell
+.\build\motion.exe $sdk retarget-close retarget-close.csv
+.\build\motion.exe $sdk retarget-passed retarget-passed.csv
+python to_followup_rrd.py override . override.rrd
+```

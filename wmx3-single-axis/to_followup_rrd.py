@@ -1,0 +1,97 @@
+"""Convert the WMX3 follow-up comparisons with rerun-sdk==0.47.0."""
+import argparse
+import csv
+from pathlib import Path
+
+import numpy as np
+import rerun as rr
+import rerun.blueprint as bp
+
+
+CASES = {
+    "override": ("retarget-close", "retarget-passed"),
+    "zigzag": ("zigzag-long", "zigzag-short"),
+    "signal": ("signal-app-1", "signal-engine-1"),
+    "limit": ("linear-free", "linear-limit"),
+}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("case", choices=CASES)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    if args.output.exists():
+        parser.error("Output already exists")
+    rr.init("WMX3 " + args.case)
+    rr.save(args.output)
+    time = bp.TimeAxis(link="LinkToGlobal")
+    columns = []
+    for name in CASES[args.case]:
+        with (args.directory / f"{name}.csv").open(newline="", encoding="utf-8") as source:
+            rows = list(csv.DictReader(source))
+
+        def values(field):
+            return np.array([float(row[field]) for row in rows])
+
+        cycles = values("cycle").astype(np.int64)
+        periods = values("cycle_ms")
+        if len(cycles) < 2 or not np.all(np.diff(cycles) == 1) or not np.all(periods == periods[0]):
+            raise ValueError(f"{name}: expected a continuous, fixed-period log")
+        vx = values("velocity")
+        start = np.flatnonzero(vx > 0)[0]
+        active = np.flatnonzero(values("op_state"))
+        window = slice(max(0, start - 12), int(active[-1]) + 32)
+        elapsed = (cycles - cycles[start]) * periods[0] / 1000
+
+        def indexes(selection):
+            return [rr.TimeColumn("since_motion_start", duration=elapsed[selection]),
+                    rr.TimeColumn("cycle_counter", sequence=cycles[selection])]
+
+        def series(group, label, data, color):
+            path = f"{name}/{group}/{label}"
+            rr.log(path, rr.SeriesLines(names=label, colors=color), static=True)
+            rr.send_columns(path, indexes=indexes(window), columns=rr.Scalars.columns(scalars=data[window]))
+
+        orange, blue, purple = [240, 112, 30], [42, 167, 224], [160, 107, 235]
+        xy = args.case in ("zigzag", "limit")
+        if xy:
+            for field, color in (("feedback", blue), ("command", orange)):
+                points = np.column_stack((values(field), -values("axis1_" + field)))
+                rr.log(f"{name}/xy/{field}", rr.LineStrips2D([points], colors=color), static=True)
+            top = bp.Spatial2DView(name=f"{name} | XY (orange: command, blue: feedback)", origin=f"/{name}/xy",
+                                   visual_bounds=bp.VisualBounds2D(x_range=[-40, 2040] if args.case == "zigzag" else [-30, 1030],
+                                                                  y_range=[-530, 30]))
+            vy = values("axis1_velocity")
+            series("speed", "Axis 0", vx, orange)
+            series("speed", "Axis 1", vy, blue)
+            series("speed", "Vector", np.hypot(vx, vy), purple)
+        else:
+            series("position", "Command", values("command"), orange)
+            series("position", "Feedback", values("feedback"), blue)
+            series("speed", "Command velocity", vx, orange)
+            top = bp.TimeSeriesView(name=f"{name} | Position", origin=f"/{name}/position", axis_x=time)
+
+        lanes = [("op_state", "OpState", {0: "Idle", 1: "Pos", 6: "Stop", 7: "Intpl"})]
+        if args.case == "override":
+            lanes += [("detail_op_state", "DetailOpState", {0: "Idle", 200: "Pos"}),
+                      ("before_override", "BeforeOverride", {0: "", 1: "Before API call"})]
+        if args.case == "signal":
+            lanes.append(("output_bit", "Output", {0: "Off", 1: "On"}))
+        for field, lane, labels in lanes:
+            state = values(field).astype(int)
+            changes = np.unique(np.r_[0, np.flatnonzero(np.diff(state)) + 1, len(rows) - 1])
+            rr.send_columns(f"{name}/state/{lane}", indexes=indexes(changes),
+                            columns=rr.StateChange.columns(state=[labels.get(v, str(v)) for v in state[changes]]))
+        columns.append(bp.Vertical(
+            top,
+            bp.TimeSeriesView(name=f"{name} | Speed", origin=f"/{name}/speed", axis_x=time),
+            bp.StateTimelineView(name=f"{name} | State", origin=f"/{name}/state", time_view=time),
+        ))
+    rr.send_blueprint(bp.Blueprint(bp.Horizontal(*columns), bp.TimePanel(timeline="since_motion_start")))
+    rr.get_global_data_recording().flush()
+
+
+if __name__ == "__main__":
+    main()

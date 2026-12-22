@@ -19,6 +19,6 @@ foreach ($file in 'Include/WMX3Api.h', 'Lib/IMDll.dll', 'Lib/CoreMotionApi.lib')
 }
 $out = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 $source = Join-Path $PSScriptRoot 'motion.cpp'
-& cl.exe /nologo /EHsc /std:c++17 "/I$include" "/Fo$out\motion.obj" "/Fe$out\motion.exe" $source /link "/LIBPATH:$lib" WMX3Api.lib CoreMotionApi.lib AdvancedMotionApi.lib LogApi.lib IMDll.lib legacy_stdio_definitions.lib legacy_stdio_wide_specifiers.lib
+& cl.exe /nologo /EHsc /std:c++17 "/I$include" "/Fo$out\motion.obj" "/Fe$out\motion.exe" $source /link "/LIBPATH:$lib" WMX3Api.lib CoreMotionApi.lib AdvancedMotionApi.lib IOApi.lib LogApi.lib IMDll.lib legacy_stdio_definitions.lib legacy_stdio_wide_specifiers.lib
 if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
 Copy-Item -LiteralPath (Join-Path $lib 'IMDll.dll') -Destination $out
