@@ -117,7 +117,7 @@ struct Session {
     }
 
     void capture(const std::wstring& mode, std::ostream& csv, double velocity, double acceleration) {
-        const bool two_axes = mode == L"paired" || mode == L"coordinated";
+        const bool two_axes = mode == L"paired" || mode == L"coordinated" || mode == L"linear";
         if (two_axes) {
             check(core.axisControl->SetServoOn(follower, true, timeout_ms), "Servo on axis 1");
             follower_servo = true;
@@ -159,6 +159,15 @@ struct Session {
                     {follower, follower_origin + follower_distance, profile},
                 };
                 check(core.motion->StartPos(2, commands), "Start both position commands");
+            } else if (mode == L"linear") {
+                Motion::LinearIntplCommand command;
+                command.axisCount = 2;
+                command.axis[0] = axis;
+                command.axis[1] = follower;
+                command.target[0] = origin + distance;
+                command.target[1] = follower_origin + follower_distance;
+                command.profile = profile;
+                check(core.motion->StartLinearIntplPos(&command), "Start linear interpolation");
             } else {
                 AdvancedMotion advanced(&api);
                 AdvMotion::CoordinatedPosCommand command;
@@ -245,13 +254,13 @@ struct Session {
 
 int wmain(int argc, wchar_t** argv) {
     if (argc != 4 && argc != 6) {
-        std::cerr << "Usage: motion.exe <SDK directory> <position|wait|trigger|status|paired|coordinated> <new CSV> [velocity acceleration]\n";
+        std::cerr << "Usage: motion.exe <SDK directory> <position|wait|trigger|status|paired|coordinated|linear> <new CSV> [velocity acceleration]\n";
         return 2;
     }
     try {
         const std::wstring mode = argv[2];
         if (mode != L"position" && mode != L"wait" && mode != L"trigger" && mode != L"status" &&
-            mode != L"paired" && mode != L"coordinated") {
+            mode != L"paired" && mode != L"coordinated" && mode != L"linear") {
             throw std::runtime_error("Unknown mode");
         }
         double velocity = 4000;

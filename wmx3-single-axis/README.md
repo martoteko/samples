@@ -62,3 +62,15 @@ axis's duration. Both axes are recorded in the same memory-log frame.
 .\build\motion.exe $sdk coordinated coordinated.csv
 python to_two_axis_rrd.py . two-axis.rrd
 ```
+
+## Coordinated positioning and linear interpolation
+
+Use the same two-axis Simulation setup. Both modes move axis 0 by 1000
+and axis 1 by 500. The coordinated profile sets the first axis speed,
+while the interpolation profile sets the path speed.
+
+```powershell
+.\build\motion.exe $sdk coordinated coordinated.csv
+.\build\motion.exe $sdk linear linear.csv
+python to_linear_rrd.py . comparison.rrd
+```
