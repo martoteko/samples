@@ -74,3 +74,15 @@ while the interpolation profile sets the path speed.
 .\build\motion.exe $sdk linear linear.csv
 python to_linear_rrd.py . comparison.rrd
 ```
+
+## Sharp and rounded L-shaped corners
+
+Use the same two-axis Simulation setup with AdvancedMotion. The two modes
+queue the same L-shaped path with lookahead. The corner radius is 0 or 150.
+Both use a path speed setting of 4000 and acceleration of 40000.
+
+```powershell
+.\build\motion.exe $sdk corner-stop corner-stop.csv
+.\build\motion.exe $sdk corner-blend corner-blend.csv
+python to_corner_rrd.py . corner-comparison.rrd
+```

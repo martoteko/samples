@@ -45,12 +45,21 @@ struct Session {
     bool communicating = false;
     bool servo = false;
     bool follower_servo = false;
+    bool path_buffer = false;
+    bool path_completed = false;
     bool buffer = false;
     bool recording = false;
     bool feedback_configured = false;
     Config::FeedbackParam original_feedback;
 
     ~Session() {
+        if (path_buffer) {
+            AdvancedMotion advanced(&api);
+            if (!path_completed) {
+                report_cleanup(advanced.advMotion->StopPathIntplLookahead(channel), "Stop path");
+            }
+            report_cleanup(advanced.advMotion->FreePathIntplLookaheadBuffer(channel), "Free path buffer");
+        }
         if (follower_servo) {
             report_cleanup(core.motion->Stop(follower), "Stop axis 1");
             report_cleanup(core.axisControl->SetServoOn(follower, false, timeout_ms), "Servo off axis 1");
@@ -116,8 +125,41 @@ struct Session {
         }
     }
 
+    void start_corner(double origin, double follower_origin, double radius) {
+        AdvancedMotion advanced(&api);
+        auto& path = *advanced.advMotion;
+        check(path.CreatePathIntplLookaheadBuffer(channel, 1000), "Create path buffer");
+        path_buffer = true;
+        AdvMotion::PathIntplLookaheadConfiguration config;
+        config.axisCount = 2;
+        config.axis[0] = axis;
+        config.axis[1] = follower;
+        config.compositeVel = 4000;
+        config.compositeAcc = 40000;
+        config.sampleDistance = 2;
+        config.coordinateType = AdvMotion::PathIntplLookaheadCoordinateType::Absolute;
+        config.stopOnEmptyBuffer = true;
+        check(path.SetPathIntplLookaheadConfiguration(channel, &config), "Configure path");
+        auto points = std::make_unique<AdvMotion::PathIntplLookaheadCommand>();
+        points->numPoints = 2;
+        for (unsigned i = 0; i < 2; ++i) {
+            auto& point = points->point[i];
+            point.type = AdvMotion::PathIntplLookaheadSegmentType::Linear;
+            auto& line = point.data.linear;
+            line.axisCount = 2;
+            line.axis[0] = axis;
+            line.axis[1] = follower;
+            line.target[0] = origin + distance;
+            line.target[1] = follower_origin + i * follower_distance;
+            line.smoothRadius = i == 0 ? radius : 0;
+        }
+        check(path.AddPathIntplLookaheadCommand(channel, points.get()), "Queue L-shaped path");
+        check(path.StartPathIntplLookahead(channel), "Start L-shaped path");
+    }
+
     void capture(const std::wstring& mode, std::ostream& csv, double velocity, double acceleration) {
-        const bool two_axes = mode == L"paired" || mode == L"coordinated" || mode == L"linear";
+        const bool corner = mode == L"corner-stop" || mode == L"corner-blend";
+        const bool two_axes = corner || mode == L"paired" || mode == L"coordinated" || mode == L"linear";
         if (two_axes) {
             check(core.axisControl->SetServoOn(follower, true, timeout_ms), "Servo on axis 1");
             follower_servo = true;
@@ -151,7 +193,9 @@ struct Session {
         recording = true;
 
         std::this_thread::sleep_for(30ms);
-        if (two_axes) {
+        if (corner) {
+            start_corner(origin, follower_origin, mode == L"corner-blend" ? 150 : 0);
+        } else if (two_axes) {
             const auto profile = Profile::SetupTrapezoidal(velocity, acceleration, acceleration);
             if (mode == L"paired") {
                 Motion::PosCommand commands[] = {
@@ -247,6 +291,7 @@ struct Session {
                 throw std::runtime_error("Axis 1 did not finish at its target");
             }
         }
+        path_completed = corner;
         std::cout << "Captured " << count << " cycles\n";
     }
 };
@@ -254,13 +299,15 @@ struct Session {
 
 int wmain(int argc, wchar_t** argv) {
     if (argc != 4 && argc != 6) {
-        std::cerr << "Usage: motion.exe <SDK directory> <position|wait|trigger|status|paired|coordinated|linear> <new CSV> [velocity acceleration]\n";
+        std::cerr << "Usage: motion.exe <SDK directory> <mode> <new CSV> [velocity acceleration]\n"
+                  << "Modes: position, wait, trigger, status, paired, coordinated, linear, corner-stop, corner-blend\n";
         return 2;
     }
     try {
         const std::wstring mode = argv[2];
         if (mode != L"position" && mode != L"wait" && mode != L"trigger" && mode != L"status" &&
-            mode != L"paired" && mode != L"coordinated" && mode != L"linear") {
+            mode != L"paired" && mode != L"coordinated" && mode != L"linear" &&
+            mode != L"corner-stop" && mode != L"corner-blend") {
             throw std::runtime_error("Unknown mode");
         }
         double velocity = 4000;
