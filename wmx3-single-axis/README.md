@@ -86,3 +86,29 @@ Both use a path speed setting of 4000 and acceleration of 40000.
 .\build\motion.exe $sdk corner-blend corner-blend.csv
 python to_corner_rrd.py . corner-comparison.rrd
 ```
+
+## Change a target during a move
+
+Both modes start toward relative position 1000. After reading a command
+position of at least 500, the sample uses OverridePos to change the absolute
+target to the starting position plus 1500 or 650. The CSV marks the status
+sample before the API call. The read cycle varies with Windows scheduling.
+
+```powershell
+.\build\motion.exe $sdk retarget-far retarget-far.csv
+.\build\motion.exe $sdk retarget-near retarget-near.csv
+python to_retarget_rrd.py . comparison.rrd
+```
+
+## Stop and issue a new position command
+
+Start toward position 1000 and request Stop during cruise or deceleration
+with explicit deceleration 20000. After a timed wait and an Idle check,
+issue a new command to position 1400. The CSV marks the status reads
+before Stop and StartPos.
+
+```powershell
+.\build\motion.exe $sdk stop-cruise stop-cruise.csv
+.\build\motion.exe $sdk stop-decel stop-decel.csv
+python to_stop_rrd.py . comparison.rrd
+```

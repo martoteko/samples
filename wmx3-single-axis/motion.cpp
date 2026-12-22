@@ -158,6 +158,12 @@ struct Session {
     }
 
     void capture(const std::wstring& mode, std::ostream& csv, double velocity, double acceleration) {
+        const bool restart = mode == L"stop-cruise" || mode == L"stop-decel";
+        const double stop_threshold = mode == L"stop-cruise" ? 500 : 925;
+        long long restart_cycle = -1;
+        const bool retarget = mode == L"retarget-far" || mode == L"retarget-near";
+        const double revised_distance = mode == L"retarget-far" ? 1500 : 650;
+        long long request_cycle = -1;
         const bool corner = mode == L"corner-stop" || mode == L"corner-blend";
         const bool two_axes = corner || mode == L"paired" || mode == L"coordinated" || mode == L"linear";
         if (two_axes) {
@@ -226,7 +232,58 @@ struct Session {
         } else {
             move(mode, origin, velocity, acceleration);
         }
+        if (restart) {
+            const auto deadline = std::chrono::steady_clock::now() + 1s;
+            while (std::chrono::steady_clock::now() < deadline) {
+                CoreMotionStatus status;
+                check(core.GetStatus(&status), "Read position before Stop");
+                const auto& state = status.axesStatus[axis];
+                const double offset = state.posCmd - origin;
+                if (offset >= stop_threshold && state.opState == OperationState::Pos) {
+                    const bool cruising = state.velocityCmd >= velocity - 1;
+                    if (state.velocityCmd <= 0 || cruising != (mode == L"stop-cruise")) {
+                        throw std::runtime_error("Missed the requested motion phase");
+                    }
+                    request_cycle = status.cycleCounter[0];
+                    check(core.motion->Stop(axis, 20000), "Stop with explicit deceleration");
+                    check(core.motion->Wait(axis, timeout_ms), "Wait for Idle after Stop");
+                    check(core.GetStatus(&status), "Read state before restart");
+                    if (status.axesStatus[axis].opState != OperationState::Idle) {
+                        throw std::runtime_error("Axis must be Idle before reissuing StartPos");
+                    }
+                    restart_cycle = status.cycleCounter[0];
+                    const auto profile = Profile::SetupTrapezoidal(velocity, acceleration, acceleration);
+                    Motion::PosCommand next(axis, origin + 1400, profile);
+                    check(core.motion->StartPos(&next), "Start next positioning move");
+                    break;
+                }
+                std::this_thread::yield();
+            }
+            if (restart_cycle < 0) throw std::runtime_error("Stop position threshold timed out");
+        } else if (retarget) {
+            const auto deadline = std::chrono::steady_clock::now() + 1s;
+            while (std::chrono::steady_clock::now() < deadline) {
+                CoreMotionStatus status;
+                check(core.GetStatus(&status), "Read position before override");
+                const auto& state = status.axesStatus[axis];
+                if (state.opState == OperationState::Pos && state.posCmd - origin >= 500) {
+                    if (state.posCmd - origin >= 620) {
+                        throw std::runtime_error("Missed the override window");
+                    }
+                    Motion::PosCommand update;
+                    update.axis = axis;
+                    update.target = origin + revised_distance;
+                    request_cycle = status.cycleCounter[0];
+                    check(core.motion->OverridePos(&update), "Override target position");
+                    break;
+                }
+                std::this_thread::sleep_for(1ms);
+            }
+            if (request_cycle < 0) throw std::runtime_error("Override position threshold timed out");
+        }
         csv << "cycle,cycle_ms,command,feedback,velocity,op_state,detail_op_state";
+        if (retarget) csv << ",before_override";
+        if (restart) csv << ",before_stop,before_restart";
         if (mode == L"status") {
             csv << ",in_pos,distribution_end,pos_set,delayed_pos_set";
         }
@@ -258,6 +315,8 @@ struct Session {
                     csv << previous << ',' << initial.cycleTimeMilliseconds[0] << ','
                         << sample.commandPos - origin << ',' << sample.feedbackPos - origin << ','
                         << sample.commandVelocity << ',' << sample.opState << ',' << sample.detailOpState;
+                    if (retarget) csv << ',' << (previous == request_cycle);
+                    if (restart) csv << ',' << (previous == request_cycle) << ',' << (previous == restart_cycle);
                     if (mode == L"status") {
                         csv << ',' << sample.inPosFlag << ',' << sample.commandDistributionEndFlag
                             << ',' << sample.posSetFlag << ',' << sample.delayedPosSetFlag;
@@ -279,8 +338,8 @@ struct Session {
         check(core.GetStatus(&final), "GetStatus final");
         const auto& state = final.axesStatus[axis];
         const bool round_trip = mode == L"wait" || mode == L"trigger";
-        const double target = origin + (round_trip ? 0 : distance);
-        if (!reached_peak || (round_trip && !reversed) ||
+        const double target = origin + (restart ? 1400 : (retarget ? revised_distance : (round_trip ? 0 : distance)));
+        if ((!retarget && !reached_peak) || (round_trip && !reversed) ||
             state.opState != OperationState::Idle || std::abs(state.posCmd - target) > 0.01) {
             throw std::runtime_error("The recorded motion did not complete as expected");
         }
@@ -300,14 +359,16 @@ struct Session {
 int wmain(int argc, wchar_t** argv) {
     if (argc != 4 && argc != 6) {
         std::cerr << "Usage: motion.exe <SDK directory> <mode> <new CSV> [velocity acceleration]\n"
-                  << "Modes: position, wait, trigger, status, paired, coordinated, linear, corner-stop, corner-blend\n";
+                  << "Modes: position, wait, trigger, status, paired, coordinated, linear, corner-stop, corner-blend, retarget-far, retarget-near, stop-cruise, stop-decel\n";
         return 2;
     }
     try {
         const std::wstring mode = argv[2];
         if (mode != L"position" && mode != L"wait" && mode != L"trigger" && mode != L"status" &&
             mode != L"paired" && mode != L"coordinated" && mode != L"linear" &&
-            mode != L"corner-stop" && mode != L"corner-blend") {
+            mode != L"corner-stop" && mode != L"corner-blend" &&
+            mode != L"retarget-far" && mode != L"retarget-near" &&
+            mode != L"stop-cruise" && mode != L"stop-decel") {
             throw std::runtime_error("Unknown mode");
         }
         double velocity = 4000;
