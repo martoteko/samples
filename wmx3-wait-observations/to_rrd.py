@@ -1,0 +1,40 @@
+"""Convert two or more WMX3 observation CSVs to one Rerun recording."""
+import csv
+import sys
+from pathlib import Path
+
+import rerun as rr
+import rerun.blueprint as bp
+
+
+def record(output, sources):
+    with rr.RecordingStream(output.stem) as recording:
+        recording.save(output)
+        columns = []
+        for source in sources:
+            root = source.stem
+            with source.open(newline="", encoding="utf-8") as file:
+                rows = list(csv.DictReader(file))
+            zero = next(int(row["cycle"]) for row in rows if "before StartPos" in row["event"])
+            fields = ("command", "velocity", "op_state", "detail_op_state")
+            for row in rows:
+                cycle = int(row["cycle"])
+                recording.set_time("cycle_counter", sequence=cycle)
+                recording.set_time("since_start_call", duration=(cycle-zero)*float(row["cycle_ms"])/1000)
+                for field in fields:
+                    recording.log(f"{root}/{field}", rr.Scalars(float(row[f"axis0_{field}"])))
+                if row["event"]:
+                    recording.log(f"{root}/events", rr.TextLog(row["event"]))
+            columns.append(bp.Vertical(
+                *(bp.TimeSeriesView(origin=f"{root}/{field}", name=f"{root} · {field}") for field in fields),
+                bp.TextLogView(origin=f"{root}/events", name="API calls"),
+            ))
+        recording.send_blueprint(bp.Blueprint(
+            bp.Horizontal(*columns),
+            bp.TimePanel(state="collapsed", timeline="since_start_call"),
+            collapse_panels=True,
+        ))
+
+
+if __name__ == "__main__":
+    record(Path(sys.argv[1]), [Path(source) for source in sys.argv[2:]])
