@@ -2,6 +2,8 @@
 #include <CoreMotionApi.h>
 #include <AdvancedMotionApi.h>
 #include <IOApi.h>
+#include <EventApi.h>
+#include <future>
 #include <LogApi.h>
 
 #include <chrono>
@@ -49,6 +51,7 @@ struct Session {
     bool path_buffer = false;
     bool path_completed = false;
     bool signal_configured = false;
+    int position_event = -1;
     bool output_byte_configured = false;
     unsigned char original_output_byte = 0;
     bool follower_feedback_configured = false;
@@ -62,6 +65,10 @@ struct Session {
     Config::FeedbackParam original_feedback;
 
     ~Session() {
+        if (position_event >= 0) {
+            EventControl events(&api);
+            report_cleanup(events.RemoveEvent(position_event), "Remove position event");
+        }
         if (path_buffer) {
             AdvancedMotion advanced(&api);
             if (!path_completed) {
@@ -150,20 +157,21 @@ struct Session {
 
     void start_corner(double origin, double follower_origin, double radius, double middle = 0,
                       bool signal = false, bool engine_signal = false,
-                      bool append = false, int corner_trigger = 0) {
+                      bool append = false, int corner_trigger = 0, bool auto_idle = false, double path_speed = 4000,
+                      unsigned capacity = 0, bool timed_output = false) {
         AdvancedMotion advanced(&api);
         auto& path = *advanced.advMotion;
-        check(path.CreatePathIntplLookaheadBuffer(channel, middle > 0 ? 3000 : 1000), "Create path buffer");
+        check(path.CreatePathIntplLookaheadBuffer(channel, capacity ? capacity : (middle > 0 ? 3000 : 1000)), "Create path buffer");
         path_buffer = true;
         AdvMotion::PathIntplLookaheadConfiguration config;
         config.axisCount = 2;
         config.axis[0] = axis;
         config.axis[1] = follower;
-        config.compositeVel = 4000;
+        config.compositeVel = path_speed;
         config.compositeAcc = 40000;
         config.sampleDistance = 2;
         config.coordinateType = AdvMotion::PathIntplLookaheadCoordinateType::Absolute;
-        config.stopOnEmptyBuffer = !append;
+        config.stopOnEmptyBuffer = !append || auto_idle;
         check(path.SetPathIntplLookaheadConfiguration(channel, &config), "Configure path");
         auto points = std::make_unique<AdvMotion::PathIntplLookaheadCommand>();
         const unsigned segments = middle > 0 ? 4 : (signal ? 1 : 2);
@@ -174,8 +182,9 @@ struct Session {
             auto& point = points->point[output_segment];
             point.type = AdvMotion::PathIntplLookaheadSegmentType::SetOutputBit;
             auto& output = point.data.setOutputBit;
-            output.type = AdvMotion::PathIntplOutputType::CompletedDist;
-            output.triggerValue = corner_trigger > 0 ? corner_trigger : 500;
+            output.type = timed_output ? AdvMotion::PathIntplOutputType::CompletedTime :
+                AdvMotion::PathIntplOutputType::CompletedDist;
+            output.triggerValue = timed_output ? 200 : (corner_trigger > 0 ? corner_trigger : 500);
             output.source = AdvMotion::PathIntplOutputSource::IOOutput;
             output.byteAddress = 0;
             output.bitAddress = static_cast<unsigned char>(j);
@@ -198,10 +207,42 @@ struct Session {
     }
 
     void capture(const std::wstring& mode, std::ostream& csv, double velocity, double acceleration) {
-        const bool pause = mode == L"pause-cruise" || mode == L"pause-decel";
-        const bool append = mode == L"path-append" || mode == L"path-append-late";
-        const bool completion = mode == L"completion";
-        const bool corner_output = mode.rfind(L"output-", 0) == 0;
+        const bool double_arm = mode == L"double-arm-ab" || mode == L"double-arm-ba";
+        const bool edge_stop = mode == L"return-stop-before" || mode == L"return-stop-after";
+        const bool retry_append = mode == L"append-retry-early" || mode == L"append-retry-late";
+        const bool timed_output = mode.rfind(L"time-output-", 0) == 0;
+        const bool compare_output = timed_output || mode.rfind(L"distance-output-", 0) == 0;
+        const bool trigger_change = double_arm || edge_stop || mode == L"armed-override" || mode == L"armed-stop";
+        const bool event_repeat = mode == L"event-once" || mode == L"event-repeat";
+        const bool buffer_test = retry_append || mode == L"append-capacity-low" || mode == L"append-capacity-high";
+        const bool axis_stop = mode == L"stop-paired-axis" || mode == L"stop-linear-axis";
+        const bool new_probe = trigger_change || event_repeat || buffer_test || axis_stop;
+        int setup_result = 0;
+        int retry_first = -1;
+        int retry_second = -1;
+        long long retry_first_cycle = -1;
+        long long retry_second_cycle = -1;
+        unsigned remaining_before = 0;
+        unsigned remaining_after = 0;
+        const bool registration = event_repeat || mode.rfind(L"register-", 0) == 0;
+        const bool delayed_repeat = mode.rfind(L"delayed-repeat-", 0) == 0;
+        const bool speed_output = mode == L"path-output-normal" || mode == L"path-output-slow" || mode == L"path-output-preset";
+        const bool concurrent_wait = mode.rfind(L"wait-race-", 0) == 0;
+        long long probe_cycle = -1;
+        long long result_cycle = -1;
+        long long wait_entry = -1;
+        int probe_result = 0;
+        int wait_result = 0;
+        const bool pause_override = mode == L"pause-target-ahead" || mode == L"pause-target-behind";
+        const bool pause_cruise = pause_override || mode == L"pause-cruise";
+        const double pause_target = mode == L"pause-target-ahead" ? 1200 : 600;
+        const bool pause = pause_cruise || mode == L"pause-decel";
+        const bool auto_idle = mode == L"path-append-idle";
+        const bool append = buffer_test || auto_idle || mode == L"path-append" || mode == L"path-append-late";
+        const bool wait_reissue = concurrent_wait || mode == L"completion-reissue";
+        const bool completion = wait_reissue || mode == L"completion";
+        const bool path_resume = mode == L"path-stop-before" || mode == L"path-stop-after";
+        const bool corner_output = compare_output || speed_output || path_resume || mode.rfind(L"output-", 0) == 0;
         long long event_cycle = -1;
         long long second_event = -1;
         long long completion_idle = -1;
@@ -220,12 +261,12 @@ struct Session {
             (mode == L"retarget-close" ? 570 : (mode == L"retarget-passed" ? 450 : 650));
         long long request_cycle = -1;
         const bool corner = append || corner_output || zigzag || signal || mode == L"corner-stop" || mode == L"corner-blend";
-        const bool two_axes = corner || completion || axis_limit || mode == L"paired" || mode == L"coordinated" || mode == L"linear";
+        const bool two_axes = axis_stop || corner || completion || axis_limit || mode == L"paired" || mode == L"coordinated" || mode == L"linear";
         if (two_axes) {
             check(core.axisControl->SetServoOn(follower, true, timeout_ms), "Servo on axis 1");
             follower_servo = true;
         }
-        if (mode == L"status" || completion) {
+        if (mode == L"status" || completion || delayed_repeat) {
             check(core.config->GetFeedbackParam(axis, &original_feedback), "GetFeedbackParam");
             auto feedback = original_feedback;
             feedback.inPosWidth = 20;
@@ -257,7 +298,7 @@ struct Session {
             check(io.GetOutByte(0, &original_output_byte), "Read simulated output byte");
             output_byte_configured = true;
             check(io.SetOutByte(0, original_output_byte & ~7u), "Clear simulated output bits");
-        } else if (signal) {
+        } else if (signal || registration) {
             check(io.GetOutBit(0, 0, &original_signal), "Read simulated output");
             signal_configured = true;
             check(io.SetOutBit(0, 0, 0), "Clear simulated output");
@@ -277,7 +318,7 @@ struct Session {
         check(log.OpenMemoryLogBuffer(channel), "OpenMemoryLogBuffer");
         buffer = true;
         check(log.SetMemoryLog(channel, &axes, &options), "SetMemoryLog");
-        if (signal || corner_output) {
+        if (signal || corner_output || registration) {
             IOAddress output(0, 0, 1);
             check(log.SetMemoryIOLog(channel, nullptr, 0, &output, 1), "Log simulated output");
         }
@@ -288,18 +329,22 @@ struct Session {
         if (corner) {
             const double middle = zigzag ? (mode == L"zigzag-long" ? 350 : 100) : 0;
             const double radius = zigzag ? 40 :
-                (mode == L"corner-blend" || mode.rfind(L"output-rounded", 0) == 0 || append ? 150 : 0);
-            const int trigger = !corner_output ? 0 : (mode.back() == L'1' ? 850 : (mode.back() == L'2' ? 970 : 120));
-            start_corner(origin, follower_origin, radius, middle, signal, mode == L"signal-engine", append, trigger);
+                (mode == L"corner-blend" || mode.rfind(L"output-rounded", 0) == 0 || append || path_resume || speed_output || compare_output ? 150 : 0);
+            const int trigger = !corner_output ? 0 : (compare_output ? 600 : speed_output || path_resume || mode.back() == L'1' ? 850 : (mode.back() == L'2' ? 970 : 120));
+            start_corner(origin, follower_origin, radius, middle, signal, mode == L"signal-engine", append, trigger,
+                         auto_idle, mode == L"path-output-preset" ||
+                         (compare_output && mode.find(L"-slow") != std::wstring::npos) ? 2000 : 4000,
+                         buffer_test ? (retry_append || mode == L"append-capacity-low" ? 600 : 3000) : 0,
+                         timed_output);
         } else if (two_axes) {
             const auto profile = Profile::SetupTrapezoidal(velocity, acceleration, acceleration);
-            if (mode == L"paired" || completion) {
+            if (mode == L"paired" || mode == L"stop-paired-axis" || completion) {
                 Motion::PosCommand commands[] = {
                     {axis, origin + distance, profile},
                     {follower, follower_origin + follower_distance, profile},
                 };
                 check(core.motion->StartPos(2, commands), "Start both position commands");
-            } else if (mode == L"linear" || axis_limit) {
+            } else if (mode == L"linear" || mode == L"stop-linear-axis" || axis_limit) {
                 Motion::LinearIntplCommand command;
                 command.axisCount = 2;
                 command.axis[0] = axis;
@@ -326,7 +371,155 @@ struct Session {
         } else {
             move(mode, origin, velocity, acceleration);
         }
-        if (pause || append) {
+        int action_result = 0;
+        int resume_result = 0;
+        if (trigger_change || buffer_test || axis_stop) {
+            CoreMotionStatus status;
+            const auto profile = Profile::SetupTrapezoidal(velocity, acceleration, acceleration);
+            if (trigger_change) {
+                Motion::WaitCondition started;
+                started.axisCount = 1;
+                started.axis[0] = axis;
+                started.waitConditionType = Motion::WaitConditionType::MotionStarted;
+                check(core.motion->Wait(&started, timeout_ms), "Wait before arming");
+                Motion::PosCommand inbound(axis, origin + (double_arm ? (mode == L"double-arm-ab" ? 100 : 200) : 0), profile);
+                inbound.SetTrigger(Trigger(axis, TriggerType::AxisIdle, 0));
+                setup_result = core.motion->StartPos(&inbound);
+                check(setup_result, "Arm return");
+            }
+            const auto deadline = std::chrono::steady_clock::now() + 1s;
+            do {
+                check(core.GetStatus(&status), "Observe action threshold");
+                const auto& x = status.axesStatus[axis];
+                const bool ready = mode == L"return-stop-after" ? x.velocityCmd < -1 :
+                    x.posCmd - origin >= (buffer_test ? 120 : mode == L"return-stop-before" ? 999 : 300);
+                if (ready) {
+                    probe_cycle = status.cycleCounter[0];
+                    break;
+                }
+                std::this_thread::yield();
+            } while (std::chrono::steady_clock::now() < deadline);
+            if (probe_cycle < 0) throw std::runtime_error("Action threshold timed out");
+            if (buffer_test) {
+                AdvancedMotion advanced(&api);
+                auto& path = *advanced.advMotion;
+                AdvMotion::PathIntplLookaheadStatus before, after;
+                check(path.GetPathIntplLookaheadStatus(channel, &before), "Read buffer before append");
+                auto next = std::make_unique<AdvMotion::PathIntplLookaheadCommand>();
+                next->numPoints = 2;
+                for (unsigned i = 0; i < 2; ++i) {
+                    auto& point = next->point[i];
+                    point.type = AdvMotion::PathIntplLookaheadSegmentType::Linear;
+                    auto& line = point.data.linear;
+                    line.axisCount = 2;
+                    line.axis[0] = axis;
+                    line.axis[1] = follower;
+                    line.target[0] = origin + distance;
+                    line.target[1] = follower_origin + 500 * (i + 1);
+                }
+                probe_result = path.AddPathIntplLookaheadCommand(channel, next.get());
+                check(path.GetPathIntplLookaheadStatus(channel, &after), "Read buffer after append");
+                remaining_before = before.remainCommandCount;
+                remaining_after = after.remainCommandCount;
+                check(core.GetStatus(&status), "Read after append");
+                result_cycle = status.cycleCounter[0];
+                if (retry_append) {
+                    if (probe_result == 0) throw std::runtime_error("Expected the original append to exceed capacity");
+                    const auto retry_deadline = std::chrono::steady_clock::now() + 2s;
+                    auto add_when = [&](double x, double y, long long& marker) {
+                        do {
+                            check(core.GetStatus(&status), "Read before retry");
+                            if (status.axesStatus[axis].posCmd - origin >= x &&
+                                status.axesStatus[follower].posCmd - follower_origin >= y) {
+                                marker = status.cycleCounter[0];
+                                return path.AddPathIntplLookaheadCommand(channel, next.get());
+                            }
+                            std::this_thread::yield();
+                        } while (std::chrono::steady_clock::now() < retry_deadline);
+                        throw std::runtime_error("Retry threshold timed out");
+                    };
+                    next->numPoints = 1;
+                    retry_first = add_when(mode == L"append-retry-early" ? 500 : 1000, 0, retry_first_cycle);
+                    check(retry_first, "Retry first segment");
+                    next->point[0].data.linear.target[1] = follower_origin + 1000;
+                    retry_second = add_when(1000, mode == L"append-retry-early" ? 250 : 500, retry_second_cycle);
+                    check(retry_second, "Retry second segment");
+                }
+                const auto end = std::chrono::steady_clock::now() + 2s;
+                do {
+                    check(core.GetStatus(&status), "Read path endpoint");
+                    const auto& y = status.axesStatus[follower];
+                    if (std::abs(y.posCmd - follower_origin - (probe_result == 0 || retry_append ? 1000 : 0)) < 0.001 &&
+                        status.axesStatus[axis].posCmd - origin >= distance - 0.001 &&
+                        std::abs(y.velocityCmd) < 0.001) break;
+                    std::this_thread::sleep_for(1ms);
+                } while (std::chrono::steady_clock::now() < end);
+                check(path.StopPathIntplLookahead(channel), "Finish path");
+            } else {
+                if (double_arm) {
+                    Motion::PosCommand next(axis, origin + (mode == L"double-arm-ab" ? 200 : 100), profile);
+                    next.SetTrigger(Trigger(axis, TriggerType::AxisIdle, 0));
+                    probe_result = core.motion->StartPos(&next);
+                } else if (mode == L"armed-override") {
+                    Motion::PosCommand update(axis, origin + 700, profile);
+                    probe_result = core.motion->OverridePos(&update);
+                } else {
+                    probe_result = core.motion->Stop(axis_stop ? follower : axis);
+                }
+                check(core.GetStatus(&status), "Read after motion action");
+                result_cycle = status.cycleCounter[0];
+            }
+        } else if (registration || speed_output || delayed_repeat) {
+            CoreMotionStatus status;
+            const auto deadline = std::chrono::steady_clock::now() + 1s;
+            const double threshold = mode == L"register-before" || event_repeat ? 400 : mode == L"register-return" ? 750 :
+                registration ? 550 : 500;
+            do {
+                check(core.GetStatus(&status), "Read before probe");
+                const auto& state = status.axesStatus[axis];
+                const bool ready = delayed_repeat ? state.delayedPosSet && state.posCmd - origin >= distance - 0.01 :
+                    state.posCmd - origin >= threshold && state.velocityCmd > 0;
+                if (ready) {
+                    probe_cycle = status.cycleCounter[0];
+                    break;
+                }
+                std::this_thread::yield();
+            } while (std::chrono::steady_clock::now() < deadline);
+            if (probe_cycle < 0) throw std::runtime_error("Probe did not reach its condition");
+            if (registration) {
+                EventControl events(&api);
+                CoreMotionEventInput condition;
+                condition.inputFunction = CoreMotionEventInput::GreaterPos;
+                condition.input.greaterPos = {axis, origin + 500, false, false, false, false};
+                IOEventOutput output;
+                output.outputFunction = IOEventOutput::SetIOOutBit;
+                output.output.setIOOutBit = {0, 0, false, event_repeat};
+                EventOption options;
+                options.enable = true;
+                options.singleShot = false;
+                options.disableAfterActivate = mode != L"event-repeat";
+                probe_result = events.SetEvent(&position_event, &condition, &output, &options);
+            } else if (delayed_repeat) {
+                const double target = mode == L"delayed-repeat-short" ? 1010 : 1500;
+                Motion::PosCommand next(axis, origin + target, Profile::SetupTrapezoidal(velocity, acceleration, acceleration));
+                probe_result = core.motion->StartPos(&next);
+            } else if (mode == L"path-output-slow") {
+                AdvancedMotion advanced(&api);
+                probe_result = advanced.advMotion->OverridePathIntplVelocityMultiplier(axis, 0.5);
+            }
+            check(core.GetStatus(&status), "Read after probe");
+            result_cycle = status.cycleCounter[0];
+            if (mode == L"register-return" || event_repeat) {
+                check(core.motion->Wait(axis, timeout_ms), "Wait before return");
+                Motion::PosCommand back(axis, origin, Profile::SetupTrapezoidal(velocity, acceleration, acceleration));
+                check(core.motion->StartPos(&back), "Cross threshold on return");
+                if (event_repeat) {
+                    check(core.motion->Wait(axis, timeout_ms), "Wait before third crossing");
+                    Motion::PosCommand again(axis, origin + distance, Profile::SetupTrapezoidal(velocity, acceleration, acceleration));
+                    check(core.motion->StartPos(&again), "Cross threshold again");
+                }
+            }
+        } else if (pause || append || path_resume) {
             const auto deadline = std::chrono::steady_clock::now() + 1s;
             bool ready = false;
             CoreMotionStatus status;
@@ -334,12 +527,13 @@ struct Session {
                 check(core.GetStatus(&status), "Read motion before action");
                 const auto& state = status.axesStatus[axis];
                 const bool cruise = state.velocityCmd >= velocity - 1;
-                if (append ? (mode == L"path-append-late" ?
+                if (path_resume ? state.posCmd - origin >= (mode == L"path-stop-before" ? 780 : 860) :
+                    append ? (mode == L"path-append-late" || auto_idle ?
                     state.posCmd - origin >= distance && std::abs(state.velocityCmd) < 0.001 :
                     state.posCmd - origin >= 300) :
                     (state.opState == OperationState::Pos && state.velocityCmd > 0 &&
-                     state.posCmd - origin >= (mode == L"pause-cruise" ? 500 : 900) &&
-                     cruise == (mode == L"pause-cruise"))) {
+                     state.posCmd - origin >= (pause_cruise ? 500 : 900) &&
+                     cruise == pause_cruise)) {
                     ready = true;
                     break;
                 }
@@ -361,7 +555,30 @@ struct Session {
                 std::this_thread::sleep_for(100ms);
                 check(core.GetStatus(&status), "Read state before Resume");
                 second_event = status.cycleCounter[0];
-                check(core.motion->Resume(axis), "Resume positioning");
+                if (pause_override) {
+                    Motion::PosCommand update;
+                    update.axis = axis;
+                    update.target = origin + pause_target;
+                    action_result = core.motion->OverridePos(&update);
+                }
+                resume_result = core.motion->Resume(axis);
+                if (!pause_override) check(resume_result, "Resume positioning");
+            } else if (path_resume) {
+                AdvancedMotion advanced(&api);
+                auto& path = *advanced.advMotion;
+                check(path.StopPathIntplLookahead(channel), "Stop path");
+                const auto end = std::chrono::steady_clock::now() + 1s;
+                AdvMotion::PathIntplLookaheadStatus state;
+                do {
+                    check(path.GetPathIntplLookaheadStatus(channel, &state), "Read stopped path");
+                    if (state.state == AdvMotion::PathIntplLookaheadState::Stopped) break;
+                    std::this_thread::sleep_for(1ms);
+                } while (std::chrono::steady_clock::now() < end);
+                if (state.state != AdvMotion::PathIntplLookaheadState::Stopped) throw std::runtime_error("Path stop timed out");
+                check(core.GetStatus(&status), "Read before path restart");
+                second_event = status.cycleCounter[0];
+                resume_result = path.StartPathIntplLookahead(channel);
+                check(resume_result, "Restart path");
             } else {
                 AdvancedMotion advanced(&api);
                 auto& path = *advanced.advMotion;
@@ -376,15 +593,76 @@ struct Session {
                 line.target[0] = origin + distance;
                 line.target[1] = follower_origin + follower_distance;
                 check(path.AddPathIntplLookaheadCommand(channel, next.get()), "Append second segment");
+                if (auto_idle) {
+                    std::this_thread::sleep_for(80ms);
+                    check(core.GetStatus(&status), "Read after append without Start");
+                    if (status.axesStatus[follower].posCmd - follower_origin < 0.001) {
+                        second_event = status.cycleCounter[0];
+                        resume_result = path.StartPathIntplLookahead(channel);
+                        check(resume_result, "Restart after empty buffer");
+                    }
+                }
                 const auto end = std::chrono::steady_clock::now() + 2s;
                 do {
                     check(core.GetStatus(&status), "Read appended path status");
                     if (std::abs(status.axesStatus[follower].posCmd - follower_origin - follower_distance) < 0.001) break;
                     std::this_thread::sleep_for(1ms);
                 } while (std::chrono::steady_clock::now() < end);
-                check(path.StopPathIntplLookahead(channel), "Finish appended path");
+                if (!auto_idle) check(path.StopPathIntplLookahead(channel), "Finish appended path");
             }
         } else if (completion) {
+            if (concurrent_wait) {
+                auto waiter = std::async(std::launch::async, [&] {
+                    CoreMotion wait_core(&api);
+                    Motion::WaitCondition both;
+                    both.axisCount = 2;
+                    both.axis[0] = axis;
+                    both.axis[1] = follower;
+                    both.waitConditionType = Motion::WaitConditionType::AxisIdle;
+                    CoreMotionStatus status;
+                    check(wait_core.GetStatus(&status), "Read before dual Wait");
+                    wait_entry = status.cycleCounter[0];
+                    wait_result = wait_core.motion->Wait(&both, timeout_ms);
+                    check(wait_core.GetStatus(&status), "Read after dual Wait");
+                    completion_idle = status.cycleCounter[0];
+                });
+                CoreMotionStatus status;
+                const double threshold = mode == L"wait-race-early" ? 900 : mode == L"wait-race-edge" ? 999 : 1000;
+                const auto deadline = std::chrono::steady_clock::now() + 1s;
+                do {
+                    check(core.GetStatus(&status), "Read before concurrent reissue");
+                    if (status.axesStatus[follower].opState == OperationState::Idle &&
+                        status.axesStatus[follower].posCmd >= follower_origin + follower_distance - 0.01 &&
+                        status.axesStatus[axis].posCmd >= origin + threshold &&
+                        (mode != L"wait-race-late" || status.axesStatus[axis].opState == OperationState::Idle)) {
+                        probe_cycle = status.cycleCounter[0];
+                        break;
+                    }
+                    std::this_thread::yield();
+                } while (std::chrono::steady_clock::now() < deadline);
+                if (probe_cycle < 0) throw std::runtime_error("Concurrent reissue timed out");
+                Motion::PosCommand next(follower, follower_origin + 1500,
+                    Profile::SetupTrapezoidal(velocity, acceleration, acceleration));
+                probe_result = core.motion->StartPos(&next);
+                check(core.GetStatus(&status), "Read after concurrent reissue");
+                result_cycle = status.cycleCounter[0];
+                waiter.get();
+            } else {
+            if (wait_reissue) {
+                check(core.motion->Wait(follower, timeout_ms), "Wait for axis 1 first move");
+                CoreMotionStatus status;
+                check(core.GetStatus(&status), "Read before axis 1 reissue");
+                if (status.axesStatus[axis].opState == OperationState::Idle) throw std::runtime_error("Axis 0 already completed");
+                event_cycle = status.cycleCounter[0];
+                Motion::PosCommand next(follower, follower_origin + 1500,
+                    Profile::SetupTrapezoidal(velocity, acceleration, acceleration));
+                check(core.motion->StartPos(&next), "Reissue axis 1 move");
+                Motion::WaitCondition started;
+                started.axisCount = 1;
+                started.axis[0] = follower;
+                started.waitConditionType = Motion::WaitConditionType::MotionStarted;
+                check(core.motion->Wait(&started, timeout_ms), "Confirm second move started before dual wait");
+            }
             Motion::WaitCondition both;
             both.axisCount = 2;
             both.axis[0] = axis;
@@ -394,6 +672,7 @@ struct Session {
             CoreMotionStatus status;
             check(core.GetStatus(&status), "Read first status after Wait");
             completion_idle = status.cycleCounter[0];
+            }
         } else if (mode == L"signal-app") {
             const auto deadline = std::chrono::steady_clock::now() + 1s;
             while (std::chrono::steady_clock::now() < deadline) {
@@ -462,8 +741,18 @@ struct Session {
         if (retarget) csv << ",before_override";
         if (retarget_edge) csv << ",override_result";
         if (signal) csv << ",output_bit";
+        if (registration) csv << ",output_bit";
+        if (registration || delayed_repeat || speed_output || concurrent_wait || new_probe) {
+            csv << ",before_probe,after_probe,probe_result";
+        }
+        if (new_probe) csv << ",setup_result,remaining_before,remaining_after";
+        if (retry_append) csv << ",before_retry_first,before_retry_second,retry_first_result,retry_second_result";
+        if (concurrent_wait) csv << ",before_wait,wait_result";
+        if (delayed_repeat) csv << ",pos_set,delayed_pos_set";
         if (corner_output) csv << ",output_bit";
-        if (pause || append) csv << ",before_action,before_resume";
+        if (pause || append || path_resume) csv << ",before_action,before_resume";
+        if (pause_override || path_resume || auto_idle) csv << ",action_result,resume_result";
+        if (wait_reissue) csv << ",before_reissue";
         if (completion) csv << ",inpos,pos_set,delayed_pos_set,axis1_inpos,axis1_pos_set,axis1_delayed_pos_set,after_wait";
         if (restart) csv << ",before_stop,before_restart";
         if (mode == L"status") {
@@ -479,7 +768,7 @@ struct Session {
         bool reached_peak = false;
         bool reversed = false;
         bool signal_seen = false;
-        for (int poll = 0; poll < 24; ++poll) {
+        for (int poll = 0; poll < (new_probe ? 30 : 24); ++poll) {
             // The engine samples every cycle; Windows only drains the buffer.
             std::this_thread::sleep_for(50ms);
             do {
@@ -500,17 +789,27 @@ struct Session {
                         << sample.commandVelocity << ',' << sample.opState << ',' << sample.detailOpState;
                     if (retarget) csv << ',' << (previous == request_cycle);
                     if (retarget_edge) csv << ',' << override_result;
-                    if (signal) {
+                    if (signal || registration) {
                         const int bit = frame.logIOData.output[0] & 1;
                         signal_seen |= bit != 0;
                         csv << ',' << bit;
                     }
+                    if (registration || delayed_repeat || speed_output || concurrent_wait || new_probe) {
+                        csv << ',' << (previous == probe_cycle) << ',' << (previous == result_cycle) << ',' << probe_result;
+                    }
+                    if (new_probe) csv << ',' << setup_result << ',' << remaining_before << ',' << remaining_after;
+                    if (retry_append) csv << ',' << (previous == retry_first_cycle) << ',' << (previous == retry_second_cycle)
+                        << ',' << retry_first << ',' << retry_second;
+                    if (concurrent_wait) csv << ',' << (previous == wait_entry) << ',' << wait_result;
+                    if (delayed_repeat) csv << ',' << sample.posSetFlag << ',' << sample.delayedPosSetFlag;
                     if (corner_output) {
                         const int bit = frame.logIOData.output[0] & 1;
                         signal_seen |= bit != 0;
                         csv << ',' << bit;
                     }
-                    if (pause || append) csv << ',' << (previous == event_cycle) << ',' << (previous == second_event);
+                    if (pause || append || path_resume) csv << ',' << (previous == event_cycle) << ',' << (previous == second_event);
+                    if (pause_override || path_resume || auto_idle) csv << ',' << action_result << ',' << resume_result;
+                    if (wait_reissue) csv << ',' << (previous == event_cycle);
                     if (completion) {
                         const auto& other = frame.logAxisData[1];
                         csv << ',' << sample.inPosFlag << ',' << sample.posSetFlag << ',' << sample.delayedPosSetFlag
@@ -539,16 +838,19 @@ struct Session {
         check(core.GetStatus(&final), "GetStatus final");
         const auto& state = final.axesStatus[axis];
         const bool round_trip = mode == L"wait" || mode == L"trigger";
-        const double target = origin + (restart ? (same_target_stop ? distance : 1400) :
+        const double target = origin + (mode == L"register-return" ? 0 :
+            delayed_repeat && probe_result == 0 ? (mode == L"delayed-repeat-short" ? 1010 : 1500) :
+            pause_override && action_result == 0 ? pause_target : restart ? (same_target_stop ? distance : 1400) :
             (retarget && override_result == 0 ? revised_distance : (round_trip ? 0 : (zigzag ? 2000 : distance))));
-        if ((!retarget && !reached_peak) || (round_trip && !reversed) ||
-            state.opState != OperationState::Idle || std::abs(state.posCmd - target) > 0.01) {
+        if ((!new_probe && !retarget && !pause_override && !reached_peak) || (round_trip && !reversed) ||
+            state.opState != OperationState::Idle || (!trigger_change && !axis_stop && std::abs(state.posCmd - target) > 0.01)) {
             throw std::runtime_error("The recorded motion did not complete as expected");
         }
         if (two_axes) {
             const auto& second = final.axesStatus[follower];
             if (second.opState != OperationState::Idle ||
-                std::abs(second.posCmd - (follower_origin + (signal ? 0 : follower_distance))) > 0.01) {
+                (!axis_stop && std::abs(second.posCmd - (follower_origin +
+                    (buffer_test ? (probe_result == 0 || retry_append ? 1000 : 0) : signal ? 0 : wait_reissue ? 1500 : follower_distance))) > 0.01)) {
                 throw std::runtime_error("Axis 1 did not finish at its target");
             }
         }
@@ -580,7 +882,22 @@ int wmain(int argc, wchar_t** argv) {
             mode != L"path-append-late" && mode != L"completion" &&
             mode != L"output-sharp-1" && mode != L"output-sharp-2" && mode != L"output-sharp-3" &&
             mode != L"output-rounded-1" && mode != L"output-rounded-2" && mode != L"output-rounded-3" &&
-            mode != L"pause-compare-cruise" && mode != L"pause-compare-decel") {
+            mode != L"pause-compare-cruise" && mode != L"pause-compare-decel" &&
+            mode != L"pause-target-ahead" && mode != L"pause-target-behind" && mode != L"path-append-idle" &&
+            mode != L"completion-reissue" && mode != L"path-stop-before" && mode != L"path-stop-after" &&
+            mode != L"register-before" && mode != L"register-after" && mode != L"register-return" &&
+            mode != L"delayed-repeat-short" && mode != L"delayed-repeat-long" &&
+            mode != L"path-output-normal" && mode != L"path-output-slow" && mode != L"path-output-preset" &&
+            mode != L"wait-race-early" && mode != L"wait-race-edge" && mode != L"wait-race-late" &&
+            mode != L"armed-override" && mode != L"armed-stop" &&
+            mode != L"event-once" && mode != L"event-repeat" &&
+            mode != L"append-capacity-low" && mode != L"append-capacity-high" &&
+            mode != L"stop-paired-axis" && mode != L"stop-linear-axis" &&
+            mode != L"double-arm-ab" && mode != L"double-arm-ba" &&
+            mode != L"return-stop-before" && mode != L"return-stop-after" &&
+            mode != L"append-retry-early" && mode != L"append-retry-late" &&
+            mode != L"time-output-fast" && mode != L"time-output-slow" &&
+            mode != L"distance-output-fast" && mode != L"distance-output-slow") {
             throw std::runtime_error("Unknown mode");
         }
         double velocity = 4000;

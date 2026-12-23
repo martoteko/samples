@@ -151,3 +151,70 @@ named after the mode, then convert the group with
 For example: `.\build\motion.exe $sdk completion completion.csv`.
 The corner-output modes each reserve one simulated output at a segment
 distance: 850 or 970 in the first segment, or 120 in the second.
+
+## Command sequencing in Simulation
+
+Use a fresh CSV named after each mode. Convert each pair with
+`python to_followup_rrd.py <case> . <case>.rrd`.
+
+| Case | Modes |
+| --- | --- |
+| paused-target | pause-target-ahead, pause-target-behind |
+| empty-buffer | path-append-late, path-append-idle |
+| wait-reissue | completion, completion-reissue |
+| path-restart-output | path-stop-before, path-stop-after |
+
+The paused-target modes preserve the OverridePos and Resume return codes
+in the CSV so the recorded behavior can be examined even when Resume fails.
+
+## Cycle-level sequencing experiments
+
+Use the Simulation setup with Event and IO modules enabled. Run each mode
+with a new CSV named after the mode for the Viewer comparison.
+
+| Converter case | Modes |
+| --- | --- |
+| trigger-registration | register-before, register-after, register-return |
+| delayed-repeat | delayed-repeat-short, delayed-repeat-long |
+| lookahead-speed-output | path-output-normal, path-output-slow, path-output-preset |
+| concurrent-wait | wait-race-early, wait-race-edge, wait-race-late |
+
+For example, run `.\build\motion.exe $sdk register-before register-before.csv`
+and the other modes in the group, then run
+`python to_followup_rrd.py trigger-registration . trigger-registration.rrd`.
+Probe and wait markers are cycles observed by GetStatus. API return codes
+are written as run-level CSV columns. For concurrent-wait, use new filenames
+when repeating trials. The RRD shows the first trial for each condition.
+
+## Trigger lifetime, buffer capacity, and stopping scope
+
+Use the Simulation setup. Run each mode with a fresh CSV named after the mode,
+then convert the pair with `python to_followup_rrd.py <case> . <case>.rrd`.
+
+| Case | Modes |
+| --- | --- |
+| armed-return | armed-override, armed-stop |
+| event-rearm | event-once, event-repeat |
+| append-capacity | append-capacity-low, append-capacity-high |
+| single-axis-stop | stop-paired-axis, stop-linear-axis |
+
+The event modes use and restore simulated output byte 0 bit 0.
+The capacity modes record the add result and remaining command counts before
+and after the call. A nonzero add result is part of the captured comparison.
+`before_probe` and `after_probe` mark status reads surrounding the primary API call.
+
+## Double registration, stop timing, retries, and output conditions
+
+Use Simulation. Run each mode with a new CSV named after the mode, then run
+`python to_followup_rrd.py <case> . <case>.rrd`.
+
+| Case | Modes |
+| --- | --- |
+| double-trigger | double-arm-ab, double-arm-ba |
+| return-stop | return-stop-before, return-stop-after |
+| append-retry | append-retry-early, append-retry-late |
+| distance-time-output | distance-output-fast, time-output-fast, distance-output-slow, time-output-slow |
+
+The retry CSV records the original append code and both retry codes.
+Before/After markers correspond to status reads. Output modes use the
+simulated output bit and restore its prior byte at shutdown.

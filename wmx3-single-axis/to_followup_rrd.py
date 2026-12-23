@@ -13,6 +13,22 @@ CASES = {
     "zigzag": ("zigzag-long", "zigzag-short"),
     "signal": ("signal-app-1", "signal-engine-1"),
     "limit": ("linear-free", "linear-limit"),
+    "double-trigger": ("double-arm-ab", "double-arm-ba"),
+    "return-stop": ("return-stop-before", "return-stop-after"),
+    "append-retry": ("append-retry-early", "append-retry-late"),
+    "distance-time-output": ("distance-output-fast", "time-output-fast", "distance-output-slow", "time-output-slow"),
+    "armed-return": ("armed-override", "armed-stop"),
+    "event-rearm": ("event-once", "event-repeat"),
+    "append-capacity": ("append-capacity-low", "append-capacity-high"),
+    "single-axis-stop": ("stop-paired-axis", "stop-linear-axis"),
+    "trigger-registration": ("register-before", "register-after", "register-return"),
+    "delayed-repeat": ("delayed-repeat-short", "delayed-repeat-long"),
+    "lookahead-speed-output": ("path-output-normal", "path-output-slow", "path-output-preset"),
+    "concurrent-wait": ("wait-race-early", "wait-race-edge", "wait-race-late"),
+    "paused-target": ("pause-target-ahead", "pause-target-behind"),
+    "empty-buffer": ("path-append-late", "path-append-idle"),
+    "wait-reissue": ("completion", "completion-reissue"),
+    "path-restart-output": ("path-stop-before", "path-stop-after"),
     "pause": ("pause-cruise", "pause-compare-cruise", "pause-decel", "pause-compare-decel"),
     "append": ("corner-blend", "path-append", "path-append-late"),
     "completion": ("completion",),
@@ -59,7 +75,7 @@ def main():
             rr.send_columns(path, indexes=indexes(window), columns=rr.Scalars.columns(scalars=data[window]))
 
         orange, blue, purple = [240, 112, 30], [42, 167, 224], [160, 107, 235]
-        xy = args.case in ("zigzag", "limit", "append", "corner-output")
+        xy = args.case in ("zigzag", "limit", "append", "corner-output", "empty-buffer", "path-restart-output", "lookahead-speed-output", "append-capacity", "single-axis-stop", "append-retry", "distance-time-output")
         if xy:
             for field, color in (("feedback", blue), ("command", orange)):
                 points = np.column_stack((values(field), -values("axis1_" + field)))
@@ -75,7 +91,7 @@ def main():
             series("position", "Command", values("command"), orange)
             series("position", "Feedback", values("feedback"), blue)
             series("speed", "Command velocity", vx, orange)
-            if args.case == "completion":
+            if args.case in ("completion", "wait-reissue", "concurrent-wait"):
                 series("position", "Axis 1 command", values("axis1_command"), purple)
                 series("speed", "Axis 1 velocity", values("axis1_velocity"), purple)
             top = bp.TimeSeriesView(name=f"{name} | Position", origin=f"/{name}/position", axis_x=time)
@@ -92,11 +108,43 @@ def main():
                       (marker_fields[1], "BeforeResumeAction", {0: "", 1: "Before API call"})]
         if args.case == "append" and name != "corner-blend":
             lanes.append(("before_action", "BeforeAppend", {0: "", 1: "Before API call"}))
-        if args.case == "completion":
+        if args.case in ("completion", "wait-reissue", "concurrent-wait"):
             lanes.append(("axis1_op_state", "Axis1OpState", lanes[0][2]))
             lanes.append(("after_wait", "FirstReadAfterWait", {0: "", 1: "Status read"}))
             lanes.extend((prefix + field, prefix + field, {0: "Off", 1: "On"})
                          for prefix in ("", "axis1_") for field in ("inpos", "pos_set", "delayed_pos_set"))
+        markers = {0: "", 1: "Status read"}
+        if args.case in ("double-trigger", "return-stop", "append-retry"):
+            lanes += [("before_probe", "BeforeAPI", markers), ("after_probe", "AfterAPI", markers)]
+        if args.case in ("double-trigger", "return-stop"):
+            lanes.append(("detail_op_state", "DetailOpState", {0: "Idle", 200: "Pos", 202: "WaitingForTrigger", 700: "Stop"}))
+        if args.case == "append-retry":
+            lanes += [("before_retry_first", "BeforeRetry1", markers), ("before_retry_second", "BeforeRetry2", markers)]
+        if args.case == "distance-time-output":
+            lanes.append(("output_bit", "Output", {0: "Off", 1: "On"}))
+            onset = np.flatnonzero(values("output_bit"))[0]
+            rr.log(f"{name}/xy/output", rr.Points2D([[values("command")[onset], -values("axis1_command")[onset]]],
+                                                   colors=purple, labels=["ON"]), static=True)
+        if args.case in ("armed-return", "event-rearm", "append-capacity", "single-axis-stop"):
+            lanes += [("before_probe", "BeforeAPI", markers), ("after_probe", "AfterAPI", markers)]
+        if args.case == "event-rearm":
+            lanes.append(("output_bit", "Output", {0: "Off", 1: "On"}))
+        if args.case in ("append-capacity", "single-axis-stop"):
+            lanes.append(("axis1_op_state", "Axis1OpState", lanes[0][2]))
+        if args.case in ("trigger-registration", "delayed-repeat", "lookahead-speed-output", "concurrent-wait"):
+            lanes += [("before_probe", "BeforeAPI", markers), ("after_probe", "AfterAPI", markers)]
+        if args.case == "concurrent-wait":
+            lanes.append(("before_wait", "BeforeWait", markers))
+        if args.case == "delayed-repeat":
+            lanes += [(key, key, {0: "Off", 1: "On"}) for key in ("pos_set", "delayed_pos_set")]
+        if args.case in ("trigger-registration", "lookahead-speed-output"):
+            lanes.append(("output_bit", "Output", {0: "Off", 1: "On"}))
+        if args.case in ("paused-target", "empty-buffer", "path-restart-output"):
+            lanes += [("before_action", "BeforeAction", markers), ("before_resume", "BeforeRestart", markers)]
+        if name == "completion-reissue":
+            lanes.append(("before_reissue", "BeforeReissue", markers))
+        if args.case == "path-restart-output":
+            lanes.append(("output_bit", "Output", {0: "Off", 1: "On"}))
         if args.case == "corner-output":
             on = np.flatnonzero(values("output_bit"))
             if len(on) == 0:
@@ -118,6 +166,9 @@ def main():
     if args.case == "corner-output":
         layout = bp.Tabs(*(bp.Horizontal(*columns[i:i + 2], name=label)
                            for i, label in zip(range(0, 6, 2), ("First segment 850", "First segment 970", "Second segment 120"))))
+    elif args.case == "distance-time-output":
+        layout = bp.Tabs(bp.Horizontal(*columns[:2], name="4000"),
+                         bp.Horizontal(*columns[2:], name="2000"))
     elif args.case == "pause":
         layout = bp.Tabs(bp.Horizontal(*columns[:2], name="Cruise"),
                          bp.Horizontal(*columns[2:], name="Deceleration"))
