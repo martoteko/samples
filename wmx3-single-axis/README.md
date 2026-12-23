@@ -134,3 +134,20 @@ recording shows the first trial. Compare later trials using their CSVs.
 .\build\motion.exe $sdk retarget-passed retarget-passed.csv
 python to_followup_rrd.py override . override.rrd
 ```
+
+## Pause, path append, two-axis wait, and corner outputs
+
+Use the same Simulation and build setup. Run each mode with a fresh CSV
+named after the mode, then convert the group with
+`python to_followup_rrd.py <case> . <case>.rrd`.
+
+| Case | Modes |
+| --- | --- |
+| pause | pause-cruise, pause-compare-cruise, pause-decel, pause-compare-decel |
+| append | corner-blend, path-append, path-append-late |
+| completion | completion |
+| corner-output | output-sharp-1 through output-sharp-3, output-rounded-1 through output-rounded-3 |
+
+For example: `.\build\motion.exe $sdk completion completion.csv`.
+The corner-output modes each reserve one simulated output at a segment
+distance: 850 or 970 in the first segment, or 120 in the second.

@@ -13,6 +13,10 @@ CASES = {
     "zigzag": ("zigzag-long", "zigzag-short"),
     "signal": ("signal-app-1", "signal-engine-1"),
     "limit": ("linear-free", "linear-limit"),
+    "pause": ("pause-cruise", "pause-compare-cruise", "pause-decel", "pause-compare-decel"),
+    "append": ("corner-blend", "path-append", "path-append-late"),
+    "completion": ("completion",),
+    "corner-output": tuple(f"output-{shape}-{i}" for i in range(1, 4) for shape in ("sharp", "rounded")),
 }
 
 
@@ -50,12 +54,12 @@ def main():
                     rr.TimeColumn("cycle_counter", sequence=cycles[selection])]
 
         def series(group, label, data, color):
-            path = f"{name}/{group}/{label}"
+            path = f"{name}/{group}/{label.replace(' ', '_')}"
             rr.log(path, rr.SeriesLines(names=label, colors=color), static=True)
             rr.send_columns(path, indexes=indexes(window), columns=rr.Scalars.columns(scalars=data[window]))
 
         orange, blue, purple = [240, 112, 30], [42, 167, 224], [160, 107, 235]
-        xy = args.case in ("zigzag", "limit")
+        xy = args.case in ("zigzag", "limit", "append", "corner-output")
         if xy:
             for field, color in (("feedback", blue), ("command", orange)):
                 points = np.column_stack((values(field), -values("axis1_" + field)))
@@ -71,6 +75,9 @@ def main():
             series("position", "Command", values("command"), orange)
             series("position", "Feedback", values("feedback"), blue)
             series("speed", "Command velocity", vx, orange)
+            if args.case == "completion":
+                series("position", "Axis 1 command", values("axis1_command"), purple)
+                series("speed", "Axis 1 velocity", values("axis1_velocity"), purple)
             top = bp.TimeSeriesView(name=f"{name} | Position", origin=f"/{name}/position", axis_x=time)
 
         lanes = [("op_state", "OpState", {0: "Idle", 1: "Pos", 6: "Stop", 7: "Intpl"})]
@@ -78,6 +85,25 @@ def main():
             lanes += [("detail_op_state", "DetailOpState", {0: "Idle", 200: "Pos"}),
                       ("before_override", "BeforeOverride", {0: "", 1: "Before API call"})]
         if args.case == "signal":
+            lanes.append(("output_bit", "Output", {0: "Off", 1: "On"}))
+        if args.case == "pause":
+            marker_fields = ("before_action", "before_resume") if name.startswith(("pause-cruise", "pause-decel")) else ("before_stop", "before_restart")
+            lanes += [(marker_fields[0], "BeforeStopAction", {0: "", 1: "Before API call"}),
+                      (marker_fields[1], "BeforeResumeAction", {0: "", 1: "Before API call"})]
+        if args.case == "append" and name != "corner-blend":
+            lanes.append(("before_action", "BeforeAppend", {0: "", 1: "Before API call"}))
+        if args.case == "completion":
+            lanes.append(("axis1_op_state", "Axis1OpState", lanes[0][2]))
+            lanes.append(("after_wait", "FirstReadAfterWait", {0: "", 1: "Status read"}))
+            lanes.extend((prefix + field, prefix + field, {0: "Off", 1: "On"})
+                         for prefix in ("", "axis1_") for field in ("inpos", "pos_set", "delayed_pos_set"))
+        if args.case == "corner-output":
+            on = np.flatnonzero(values("output_bit"))
+            if len(on) == 0:
+                raise ValueError(f"{name}: output never turned on")
+            i = on[0]
+            point = [[values("command")[i], -values("axis1_command")[i]]]
+            rr.log(f"{name}/xy/output", rr.Points2D(point, colors=purple, labels=["ON"]), static=True)
             lanes.append(("output_bit", "Output", {0: "Off", 1: "On"}))
         for field, lane, labels in lanes:
             state = values(field).astype(int)
@@ -89,7 +115,15 @@ def main():
             bp.TimeSeriesView(name=f"{name} | Speed", origin=f"/{name}/speed", axis_x=time),
             bp.StateTimelineView(name=f"{name} | State", origin=f"/{name}/state", time_view=time),
         ))
-    rr.send_blueprint(bp.Blueprint(bp.Horizontal(*columns), bp.TimePanel(timeline="since_motion_start")))
+    if args.case == "corner-output":
+        layout = bp.Tabs(*(bp.Horizontal(*columns[i:i + 2], name=label)
+                           for i, label in zip(range(0, 6, 2), ("First segment 850", "First segment 970", "Second segment 120"))))
+    elif args.case == "pause":
+        layout = bp.Tabs(bp.Horizontal(*columns[:2], name="Cruise"),
+                         bp.Horizontal(*columns[2:], name="Deceleration"))
+    else:
+        layout = bp.Horizontal(*columns)
+    rr.send_blueprint(bp.Blueprint(layout, bp.TimePanel(timeline="since_motion_start")))
     rr.get_global_data_recording().flush()
 
 
