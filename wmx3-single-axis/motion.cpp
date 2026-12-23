@@ -108,7 +108,11 @@ struct Session {
     }
 
     void open(const std::filesystem::path& sdk) {
+#ifdef _WIN32
         const auto sdk_directory = sdk.wstring() + L"\\";
+#else
+        const auto sdk_directory = sdk.string() + "/";
+#endif
         check(api.CreateDevice(sdk_directory.c_str(), DeviceType::DeviceTypeNormal, timeout_ms),
               "CreateDevice");
         opened = true;
@@ -861,14 +865,18 @@ struct Session {
 };
 }
 
+#ifdef _WIN32
 int wmain(int argc, wchar_t** argv) {
+#else
+int main(int argc, char** argv) {
+#endif
     if (argc != 4 && argc != 6) {
-        std::cerr << "Usage: motion.exe <SDK directory> <mode> <new CSV> [velocity acceleration]\n"
+        std::cerr << "Usage: motion <SDK directory> <mode> <new CSV> [velocity acceleration]\n"
                   << "See README.md for supported modes.\n";
         return 2;
     }
     try {
-        const std::wstring mode = argv[2];
+        const std::wstring mode = std::filesystem::path(argv[2]).wstring();
         if (mode != L"position" && mode != L"wait" && mode != L"trigger" && mode != L"status" &&
             mode != L"paired" && mode != L"coordinated" && mode != L"linear" &&
             mode != L"corner-stop" && mode != L"corner-blend" &&
@@ -912,8 +920,8 @@ int wmain(int argc, wchar_t** argv) {
                 }
                 return value;
             };
-            velocity = positive(argv[4]);
-            acceleration = positive(argv[5]);
+            velocity = positive(std::filesystem::path(argv[4]).wstring());
+            acceleration = positive(std::filesystem::path(argv[5]).wstring());
         }
         const std::filesystem::path output = argv[3];
         auto temporary = output;

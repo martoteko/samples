@@ -2,7 +2,7 @@
 
 This C++ sample compares absolute positioning, issuing a return after `Wait`, and arming the return on the engine's `AxisIdle` trigger. It checks the loaded platform before starting communication and requires Simulation as the only platform.
 
-Use Windows, WMX3 3.7.0.0 Windows Edition with Simulation selected, and an x64 Visual Studio Developer PowerShell with the **Desktop development with C++** workload and Windows SDK installed. Stop any existing WMX3 communication session before running the sample.
+On Windows, use WMX3 3.7.0.0 Windows Edition with Simulation selected, and an x64 Visual Studio Developer PowerShell with the **Desktop development with C++** workload and Windows SDK installed. Stop any existing WMX3 communication session before running the sample.
 
 ```powershell
 .\build.ps1
@@ -15,6 +15,23 @@ $sdk = 'C:\Program Files\SoftServo\WMX3'
 Pass `-Wmx3Sdk` to the build script if the SDK is elsewhere, and pass the same SDK path when running the executable. Keep the copied `IMDll.dll` beside the executable. Use new file names when repeating a run. An aborted capture can leave a `.partial` file for inspection.
 
 The engine memory log supplies the cycle number, command and feedback positions, command velocity, and both operation state codes. Each trace starts relative to its own initial command position. The code checks for buffer overflow, missed cycles and the expected endpoint.
+
+## Linux
+
+The same source also builds on x86_64 Linux. It was tried on Ubuntu 24.04 with a kernel without PREEMPT_RT, in Simulation only. `setup-linux.sh` downloads WMX3 3.7 from the MOVENSYS GitHub release, checks its SHA-256, installs both packages, and creates a Python environment for Rerun in `/opt/rerun-venv`. Run it as root.
+
+```bash
+sudo ./setup-linux.sh
+./build.sh
+./build/motion /opt/wmx3 position position.csv
+./build/motion /opt/wmx3 wait wait.csv
+./build/motion /opt/wmx3 trigger trigger.csv
+/opt/rerun-venv/bin/python to_rrd.py . comparison-states.rrd
+```
+
+Use the mode names and arguments of the PowerShell examples below in the same way. When runs follow each other closely, `CreateDevice` occasionally fails with error 1281; delete the leftover `.partial` file and run the mode again. Without a license, WMX3 stops communication after 6 hours. Do not use the wall-clock timing of a shared or virtual machine to judge jitter.
+
+## Rerun recording
 
 To make an interactive recording from the three CSV files, use Python:
 
