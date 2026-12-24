@@ -30,6 +30,8 @@ sudo ../wmx3-single-axis/setup-linux.sh
 /opt/rerun-venv/bin/python to_rrd.py remaining-time-trigger logs remaining-time-trigger.rrd
 ```
 
+Without root, use `setup-linux.sh --unprivileged` and `run-unprivileged.sh` as described in the [single-axis README](../wmx3-single-axis/README.md#without-root).
+
 It was tried on Ubuntu 24.04 with a kernel without PREEMPT_RT, in Simulation only. `CreateDevice` can occasionally fail with error 1281 when runs follow each other closely; run the command again.
 
 The Linux engine of WMX3 3.7.0.0 can crash when a cyclic buffer is closed. The modes that use one are `cyclicquit-*` and `refill-*`: the three `cyclicquit-*` modes in sequence crashed it in 2 of 30 runs. A small program that only opens and closes the buffer crashes it too. The sample then exits with code 3. Run the modes that have no CSV yet again.

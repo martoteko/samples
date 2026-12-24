@@ -37,6 +37,20 @@ To overlay Windows and Linux runs, put the Windows `position.csv`, `wait.csv` an
 /opt/rerun-venv/bin/python to_platform_rrd.py <Windows directory> <Linux directory> comparison.rrd
 ```
 
+### Without root
+
+Some cloud environments give no root access. WMX3 then fails with error 259, because it cannot write to `/usr/local/share/.shm`, or with error 1281, because it cannot raise thread priorities. These commands need neither root nor `sudo`:
+
+```bash
+./setup-linux.sh --unprivileged ~/wmx3
+sdk=~/wmx3/opt/wmx3
+./build.sh $sdk
+./run-unprivileged.sh ./build/motion $sdk position position.csv
+~/wmx3/opt/rerun-venv/bin/python to_rrd.py . comparison-states.rrd
+```
+
+`run-unprivileged.sh` also runs the other samples. It loads a small library, `unprivileged.c`, that keeps those files in `/tmp/wmx3-<user ID>` and leaves the engine threads at normal priority. WMX3 itself is not modified, but this is not a setup supported by the vendor. Use it only to record simulations, never with real hardware or to judge real-time behavior. Do not run it at the same time as WMX3 started by another user.
+
 ## Rerun recording
 
 To make an interactive recording from the three CSV files, use Python:
