@@ -49,6 +49,7 @@ Some modes react to the motion from the application, so their exact cycles depen
 - `paths.cpp`: splines, helical, circular and path interpolation, and the output bit mask.
 - `sync_cyclic.cpp`: sync groups, E-CAM and the cyclic buffer.
 - `events_buffers.cpp`: software touch probe, PSO, events and API buffer channels.
+- `slowdown.cpp`: motion slowdown factor. The mode `slowfactor-zero` checks that 0 is rejected and has no Rerun case.
 - `to_rrd.py`: Rerun conversion.
 
 Before each mode, the harness clears events, buffers and synchronization, restores the axis and system parameters read at startup, turns the servos on and returns axes 0 to 2 to position 0. At exit it also restores the first output byte and the home status, and turns the servos off.
@@ -159,3 +160,6 @@ The CSV holds command and feedback positions, command velocity and both operatio
 | `buffer-auto-rewind` | `loop-auto`, `loop-flat`, `loop-app` | Does automatic rewind of an API buffer pause between loops? |
 | `buffer-two-channels` | `twobuf-tie`, `twobuf-late` | Two API buffers command the same axis at once. Which one wins? |
 | `buffer-wait-deceleration` | `bufwait-idle`, `bufwait-dec`, `bufwait-dec-slowed` | How much earlier can the next axis start by waiting for deceleration? |
+| `slowdown-factor` | `slowfactor-1`, `slowfactor-2`, `slowfactor-4` | Does a motion slowdown factor of 2 halve the command velocity? |
+| `slowdown-factor-change` | `slowfactor-change`, `slowfactor-overridevel` | How does a slowdown factor differ from a velocity override during a move? |
+| `slowdown-factor-stop` | `slowfactor-stop-1`, `slowfactor-stop-2`, `slowfactor-stop-4` | Does a slowed axis need a longer distance to stop? |
