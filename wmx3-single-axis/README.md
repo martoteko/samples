@@ -31,6 +31,12 @@ sudo ./setup-linux.sh
 
 Use the mode names and arguments of the PowerShell examples below in the same way. When runs follow each other closely, `CreateDevice` occasionally fails with error 1281; delete the leftover `.partial` file and run the mode again. Without a license, WMX3 stops communication after 6 hours. Do not use the wall-clock timing of a shared or virtual machine to judge jitter.
 
+To overlay Windows and Linux runs, put the Windows `position.csv`, `wait.csv` and `trigger.csv` in one directory. Name the Linux files `position-1.csv`, `wait-1.csv` and `trigger-1.csv`, then run:
+
+```bash
+/opt/rerun-venv/bin/python to_platform_rrd.py <Windows directory> <Linux directory> comparison.rrd
+```
+
 ## Rerun recording
 
 To make an interactive recording from the three CSV files, use Python:
