@@ -1,5 +1,6 @@
 #include "harness.hpp"
 
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 
@@ -68,7 +69,12 @@ void Session::reset() {
     // Most of these return an error when there is nothing to undo.
     if (status().emergencyStop) check(core.ReleaseEStop(), "ReleaseEStop");
     buffer.EndRecordBufferChannel();
-    buffer.Halt(channel);
+    if (buffer.Halt(channel) == ErrorCode::APIChannelTimeOut) {
+        // The engine no longer answers. Every further call would wait for its own timeout, so leave without cleaning up.
+        std::cout << std::flush;
+        std::cerr << "The WMX3 engine stopped responding. Run the remaining modes again." << std::endl;
+        std::_Exit(3);
+    }
     buffer.FreeApiBuffer(channel);
     events_api.StopPlannedVelOverride(0);
     events_api.ClearAllEvent();
