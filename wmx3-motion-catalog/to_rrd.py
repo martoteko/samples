@@ -116,7 +116,7 @@ CASES = {
     "buffer-wait-deceleration": (["bufwait-idle", "bufwait-dec", "bufwait-dec-slowed"], None),
     "slowdown-factor": (["slowfactor-1", "slowfactor-2", "slowfactor-4"], "cycles 300"),
     "slowdown-factor-change": (["slowfactor-change", "slowfactor-overridevel"], "cycles 300"),
-    "slowdown-factor-stop": (["slowfactor-stop-1", "slowfactor-stop-2", "slowfactor-stop-4"], "cycles 500"),
+    "slowdown-factor-stop": (["slowfactor-stop-1", "slowfactor-stop-2-wait0", "slowfactor-stop-2-wait1", "slowfactor-stop-4-wait1"], "cycles 500"),
 }
 COLORS = [[31, 119, 180], [255, 127, 14], [44, 160, 44]]
 
