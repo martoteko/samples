@@ -32,7 +32,7 @@ sudo ../wmx3-single-axis/setup-linux.sh
 
 It was tried on Ubuntu 24.04 with a kernel without PREEMPT_RT, in Simulation only. `CreateDevice` can occasionally fail with error 1281 when runs follow each other closely; run the command again.
 
-The Linux engine of WMX3 3.7.0.0 can crash when a cyclic buffer is closed. The modes that use one are `cyclicquit-*` and `refill-*`: the three `cyclicquit-*` modes in sequence crashed it in 2 of 30 runs. A small program that only opens and closes the buffer crashes it too. The sample then exits with code 3. Run the interrupted mode and the remaining ones again.
+The Linux engine of WMX3 3.7.0.0 can crash when a cyclic buffer is closed. The modes that use one are `cyclicquit-*` and `refill-*`: the three `cyclicquit-*` modes in sequence crashed it in 2 of 30 runs. A small program that only opens and closes the buffer crashes it too. The sample then exits with code 3. Run the modes that have no CSV yet again.
 
 Some modes react to the motion from the application, so their exact cycles depend on thread scheduling and can differ between runs and platforms.
 

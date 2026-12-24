@@ -8,6 +8,14 @@ namespace {
 void cleanup(int code, const char* operation) {
     if (code != 0) std::cerr << operation << ": WMX3 error " << code << '\n';
 }
+
+// The engine no longer answers. Every further call would wait for its own timeout, so leave without cleaning up.
+void exit_if_engine_lost(int code) {
+    if (code != ErrorCode::APIChannelTimeOut) return;
+    std::cout << std::flush;
+    std::cerr << "The WMX3 engine stopped responding. Run the modes without a CSV again." << std::endl;
+    std::_Exit(3);
+}
 }
 
 Session::~Session() {
@@ -69,12 +77,7 @@ void Session::reset() {
     // Most of these return an error when there is nothing to undo.
     if (status().emergencyStop) check(core.ReleaseEStop(), "ReleaseEStop");
     buffer.EndRecordBufferChannel();
-    if (buffer.Halt(channel) == ErrorCode::APIChannelTimeOut) {
-        // The engine no longer answers. Every further call would wait for its own timeout, so leave without cleaning up.
-        std::cout << std::flush;
-        std::cerr << "The WMX3 engine stopped responding. Run the remaining modes again." << std::endl;
-        std::_Exit(3);
-    }
+    exit_if_engine_lost(buffer.Halt(channel));
     buffer.FreeApiBuffer(channel);
     events_api.StopPlannedVelOverride(0);
     events_api.ClearAllEvent();
@@ -100,7 +103,9 @@ void Session::reset() {
         deferred_.pop_back();
         undo();
     }
-    check(core.config->SetAxisParam(axis_param_.get()), "Restore axis parameters");
+    const int restored = core.config->SetAxisParam(axis_param_.get());
+    exit_if_engine_lost(restored);  // Closing a cyclic buffer above can crash the engine.
+    check(restored, "Restore axis parameters");
     check(core.config->SetParam(system_param_.get()), "Restore parameters");
     check(io.SetOutByte(0, 0), "Clear simulated outputs");
     for (int i = 0; i < axis_count; ++i) {
