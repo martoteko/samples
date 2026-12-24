@@ -17,7 +17,7 @@ Motion::PosCommand profile_only(double v, double a, double d) {
 }
 }
 
-void add_single_axis(Catalog& m) {
+static void add_single_axis(Catalog& m) {
     // --- Overrides ---
     const auto slow_down = [](double a, double d) {
         return [=](S& s) {
@@ -323,3 +323,4 @@ void add_single_axis(Catalog& m) {
     m["simulate-scurve"] = {1, simulate(Profile::SetupSCurve(1000, 5000, 5000))};
     m["simulate-mat"] = {1, simulate(Profile::SetupTrapezoidalMAT(1000, 10000, 10000, 100))};
 }
+static Register registered(add_single_axis);

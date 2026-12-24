@@ -72,6 +72,8 @@ struct Session {
     int call(const std::string& name, const std::function<int()>& api_call);
     void must(const std::string& name, const std::function<int()>& api_call) { check(call(name, api_call), name); }
     void note(const std::string& text);
+    // Undo a setting that reset() does not know about. Runs once, last added first.
+    void defer(std::function<void()> undo) { deferred_.push_back(std::move(undo)); }
 
     void until(const std::string& what, const std::function<bool(const CoreMotionStatus&)>& ready);
     void until_pos(double position, int i = 0) {
@@ -115,6 +117,7 @@ private:
     std::unique_ptr<Config::SystemParam> system_param_;
     unsigned char original_output_ = 0;
     bool saved_ = false;
+    std::vector<std::function<void()>> deferred_;
     std::thread reader_;
     std::atomic<bool> reading_{false};
     std::exception_ptr reader_error_;
@@ -128,6 +131,12 @@ struct Experiment {
     std::function<void(Session&)> run;
 };
 using Catalog = std::map<std::string, Experiment>;
-void add_single_axis(Catalog&);
-void add_multi_axis(Catalog&);
-void add_engine(Catalog&);
+
+// Each source file registers its experiments with one static Register object.
+inline std::vector<void (*)(Catalog&)>& registry() {
+    static std::vector<void (*)(Catalog&)> functions;
+    return functions;
+}
+struct Register {
+    explicit Register(void (*add)(Catalog&)) { registry().push_back(add); }
+};

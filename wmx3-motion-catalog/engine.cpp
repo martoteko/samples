@@ -27,7 +27,7 @@ void buffer_note(S& s) {
 }
 }
 
-void add_engine(Catalog& m) {
+static void add_engine(Catalog& m) {
     // --- PVT, PT, VT ---
     const auto pvt = [](double middle) {
         return [=](S& s) {
@@ -211,3 +211,4 @@ void add_engine(Catalog& m) {
     m["planned-forward"] = {1, planned(false)};
     m["planned-return"] = {1, planned(true)};
 }
+static Register registered(add_engine);

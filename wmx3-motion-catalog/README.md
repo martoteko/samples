@@ -1,6 +1,6 @@
 # WMX3 motion catalog in simulation
 
-This C++ sample runs 50 small comparisons of WMX3 motion, synchronization, API buffer and event functions, and records every engine cycle. It checks the loaded platform before starting communication and requires Simulation as the only platform.
+This C++ sample runs 100 small comparisons of WMX3 motion, interpolation, synchronization, homing, compensation, buffer and event functions, and records every engine cycle. It checks the loaded platform before starting communication and requires Simulation as the only platform.
 
 Use Windows, WMX3 3.7.0.0 Windows Edition with Simulation selected, and an x64 Visual Studio Developer PowerShell with the **Desktop development with C++** workload and Windows SDK installed. Stop any existing WMX3 communication session before running the sample.
 
@@ -25,6 +25,11 @@ python to_rrd.py remaining-time-trigger logs remaining-time-trigger.rrd
 - `single_axis.cpp`: overrides, stops, profiles, jog, velocity mode, same-axis triggers and superposition.
 - `multi_axis.cpp`: triggers from another axis, interpolation, synchronization and E-CAM.
 - `engine.cpp`: PVT and PT, API buffer, events and planned velocity override.
+- `profiles.cpp`: overtravel prevention, end velocity, profile types and separate soft limits.
+- `coordinates.cpp`: position values, single-turn axes, gear ratio, polarity, homing and compensation. Home and limit switches are simulated through `SimuApi`.
+- `paths.cpp`: splines, helical, circular and path interpolation, and the output bit mask.
+- `sync_cyclic.cpp`: sync groups, E-CAM and the cyclic buffer.
+- `events_buffers.cpp`: software touch probe, PSO, events and API buffer channels.
 - `to_rrd.py`: Rerun conversion.
 
 Before each mode, the harness clears events, buffers and synchronization, restores the axis and system parameters read at startup, turns the servos on and returns axes 0 to 2 to position 0. At exit it also restores the first output byte and the home status, and turns the servos off.
@@ -85,3 +90,53 @@ The CSV holds command and feedback positions, command velocity and both operatio
 | `buffer-stop-on-error` | `buffer-error-continue`, `buffer-error-stop` | Does an API buffer continue after an error partway through? |
 | `event-reaction` | `evstart-engine`, `evstart-app`, `evstop-engine`, `evstop-app` | How much faster is an event than the application at position 500? |
 | `planned-velocity` | `planned-forward`, `planned-return` | Do planned speed changes also apply on the return move? |
+| `overtravel-mode` | `overtravel-close-disabled`, `overtravel-close-changedec`, `overtravel-close-changevel` | What does overtravel prevention change when the new target is too close? |
+| `overtravel-behind` | `overtravel-behind-disabled`, `overtravel-behind-changedec`, `overtravel-behind-changevel` | Can the overtravel setting avoid the abrupt stop when the target is behind? |
+| `end-velocity-next` | `endvel-no-next`, `endvel-next-early`, `endvel-next-late` | What happens after a move with an end velocity if the next command is late? |
+| `scurve-jerk-limited` | `shape-long-trapezoidal`, `shape-long-scurve-avg10000`, `shape-long-scurve-avg5000`, `shape-long-jerklimited` | With the same peak acceleration, is S-curve or jerk-limited faster? |
+| `scurve-short-move` | `shape-short-trapezoidal`, `shape-short-scurve-avg10000`, `shape-short-scurve-avg5000`, `shape-short-jerklimited` | How much peak speed does an S-curve cost on a short move? |
+| `two-velocity-distance` | `twovel-1000`, `twovel-100`, `twovel-20`, `twovel-5` | Does a two-velocity profile cruise at 300 and then rise to 1000? |
+| `time-acceleration-override` | `timeacc-to-600`, `timeacc-to-2000`, `timeacc-to-250`, `timeacc-short` | With acceleration set as a time, what happens to acceleration when speed changes? |
+| `cycle-time-independent` | `fraction-trapezoidal`, `fraction-cti`, `fraction-trapezoidal-long`, `fraction-cti-long` | Why does the axis fall slightly short of the set speed? |
+| `split-soft-limits` | `softsplit-positive-dec`, `softsplit-negative-slowdec`, `softsplit-negative-servooff` | Can soft limits stop differently in the positive and negative directions? |
+| `set-position-moving` | `setpos-moving`, `setpos-paused`, `setpos-idle`, `setpos-slave` | Does calling SetCommandPos during a move shift the target? |
+| `set-position-soft-limit` | `presetlimit-0`, `presetlimit-300`, `presetlimit-700` | Do software limits move when the current position is rewritten? |
+| `single-turn-direction` | `turn-350to10`, `turn-350to10-linear`, `turn-180to0`, `turn-10to370` | Which way does a single-turn axis go from 350° to 10°? |
+| `single-turn-jog-stop` | `turnjog-350`, `turnjog-205`, `turnjog-100`, `turnjog-810` | On which turn does StopJogAtPos stop a single-turn axis? |
+| `gear-ratio-change` | `gear-idle`, `gear-moving` | What happens to the current position when the gear ratio changes? |
+| `axis-polarity-limits` | `polarity-soft`, `polarity-ls-positive`, `polarity-ls-negative`, `polarity-ls-swapped` | Does reversing axis polarity also reverse the limits? |
+| `stop-during-homing` | `homing-stop-search`, `homing-stop-shift` | What happens to HomeDone when homing is stopped partway? |
+| `home-position-timing` | `homing-shift0`, `homing-shift100`, `homing-current` | In which cycle does position 0 take effect after homing? |
+| `backlash-reversal` | `backlash-step`, `backlash-slope` | How many cycles does backlash compensation take at a reversal? |
+| `pitch-error-moving` | `pitch-instant`, `pitch-catchup`, `pitch-prevent`, `pitch-prevent-stopped` | Does the position jump when pitch error compensation is enabled during a move? |
+| `spline-timing` | `spline-total-time`, `spline-point-time`, `spline-vel-limit`, `spline-vel-limit-300` | Do splines through the same points follow the same path? |
+| `spline-point-count` | `spline-circle-4`, `spline-circle-8`, `spline-circle-32` | Does adding spline points lower the acceleration? |
+| `spline-basis-points` | `spline-total-time`, `spline-basis` | Does a spline always pass through the points you give it? |
+| `helical-profile-type` | `helix-helical`, `helix-circular`, `helix-linear` | Which speed becomes 1000 in a helical interpolation? |
+| `circular-override-type` | `arc-after-idle`, `arc-override-fast`, `arc-override-blend` | Does an arc commanded during another arc end in the same place? |
+| `circular-end-mismatch` | `arc-end-match`, `arc-end-off`, `arc-end-side`, `arc-radius-small` | Is it an error when an arc’s center and end point disagree? |
+| `linear-profile-calc-mode` | `linecalc-limit`, `linecalc-slowest`, `linecalc-farthest` | Are per-axis limits always respected in linear interpolation? |
+| `path-velocity-multiplier` | `pathmult-zero`, `pathmult-resume`, `pathmult-range` | How do you restart a path after setting its speed multiplier to 0? |
+| `path-rotation-corner` | `pathrot-default`, `pathrot-ignore`, `pathrot-smooth` | Does a path with a rotational axis always stop at corners? |
+| `output-bit-mask` | `outmask-write` | Is writing to a masked output an error? |
+| `sync-group-rejoin` | `rejoin-normal`, `rejoin-catchup`, `rejoin-toofar` | Does a slave axis catch up after its servo is turned back on? |
+| `sync-group-servo-off` | `group-off-noaction`, `group-off-dec`, `group-off-linked` | Do all axes stop when one servo in a sync group turns off? |
+| `sync-gear-zero` | `gearlow-zero`, `gearlow-tiny`, `gearlow-negative` | Can you stop only the slave by setting the sync gear ratio to 0? |
+| `ecam-reverse` | `camreverse-normal`, `camreverse-periodic`, `camreverse-repeat` | Does an E-CAM slave retrace its path when the master reverses? |
+| `ecam-stop-moving` | `camleave-stopecam`, `camleave-stop`, `camleave-quickstop` | Can you stop only the E-CAM slave while the master is moving? |
+| `ecam-second-cam` | `campair-together`, `campair-late`, `campair-late-catchup` | Is a second E-CAM on the same master in phase if you start it later? |
+| `ecam-point-count` | `campoints-9`, `campoints-41`, `campoints-401` | Does a coarse E-CAM table make the slave speed jump? |
+| `cyclic-buffer-refill` | `refill-intime`, `refill-late`, `refill-late-maxacc` | What happens to the axis if you refill a cyclic buffer too late? |
+| `cyclic-buffer-abort` | `cyclicquit-abort`, `cyclicquit-quickstop`, `cyclicquit-stop` | Does aborting a cyclic buffer decelerate the axis? |
+| `touch-probe-latch` | `probe-v1000`, `probe-v2000`, `probe-v5000` | How far is a software touch probe position from the moment of the signal? |
+| `touch-probe-mode` | `probe-first`, `probe-last`, `probe-first-read` | Does a second touch probe signal overwrite the first position? |
+| `pso-speed` | `pso-v2000`, `pso-v9000`, `pso-v20000` | Does position synchronous output lose pulses at higher speed? |
+| `pso-return` | `pso-return-700`, `pso-return-500` | Does position synchronous output also fire on the way back? |
+| `event-options` | `evopt-none`, `evopt-disable`, `evopt-single` | What is the difference between singleShot and disableAfterActivate? |
+| `event-order` | `evid-plus1-minus2`, `evid-plus2-minus1`, `evid-plus2-minus1-late` | Two events trigger in the same cycle. Which move wins? |
+| `event-retry` | `evchain-stop`, `evchain-return` | Is a move event lost if it triggers while the axis is stopping? |
+| `trigger-events-logic` | `trigev-or`, `trigev-and`, `trigev-and-first`, `trigev-and-missed` | Are multiple trigger conditions combined with AND or OR? |
+| `buffer-rewind-running` | `rewind-block0`, `rewind-block2`, `rewind-halted` | What happens to a moving axis when a running API buffer is rewound? |
+| `buffer-auto-rewind` | `loop-auto`, `loop-flat`, `loop-app` | Does automatic rewind of an API buffer pause between loops? |
+| `buffer-two-channels` | `twobuf-tie`, `twobuf-late` | Two API buffers command the same axis at once. Which one wins? |
+| `buffer-wait-deceleration` | `bufwait-idle`, `bufwait-dec`, `bufwait-dec-slowed` | How much earlier can the next axis start by waiting for deceleration? |

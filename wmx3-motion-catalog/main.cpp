@@ -85,6 +85,11 @@ void Session::reset() {
         core.axisControl->ClearAxisAlarm(i);
         core.axisControl->SetAxisCommandMode(i, AxisCommandMode::Position);
     }
+    while (!deferred_.empty()) {
+        const auto undo = std::move(deferred_.back());
+        deferred_.pop_back();
+        undo();
+    }
     check(core.config->SetAxisParam(axis_param_.get()), "Restore axis parameters");
     check(core.config->SetParam(system_param_.get()), "Restore parameters");
     check(io.SetOutByte(0, 0), "Clear simulated outputs");
@@ -231,9 +236,7 @@ void Session::write(const std::filesystem::path& output, int axes) const {
 
 int main(int argc, char** argv) {
     Catalog catalog;
-    add_single_axis(catalog);
-    add_multi_axis(catalog);
-    add_engine(catalog);
+    for (const auto add : registry()) add(catalog);
     if (argc < 4) {
         std::cerr << "Usage: motion.exe <SDK directory> <output directory> <mode>...\nModes:";
         for (const auto& [name, _] : catalog) std::cerr << ' ' << name;

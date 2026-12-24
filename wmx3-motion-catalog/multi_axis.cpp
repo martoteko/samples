@@ -17,7 +17,7 @@ int linear(S& s, double x, double y, double v = speed, double a = accel) {
 }
 }
 
-void add_multi_axis(Catalog& m) {
+static void add_multi_axis(Catalog& m) {
     // --- Triggers from another axis ---
     const auto armed = [](TriggerType::T type, double value, int action, double lead_speed = speed, double distance = 200) {
         return [=](S& s) {
@@ -243,3 +243,4 @@ void add_multi_axis(Catalog& m) {
     m["ecam-over-periodic"] = {2, ecam(C::None, T::Periodic, 0, 50, 900)};
     m["ecam-over-repeat"] = {2, ecam(C::None, T::Repeat, 0, 50, 900)};
 }
+static Register registered(add_multi_axis);
