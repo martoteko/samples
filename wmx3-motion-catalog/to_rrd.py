@@ -11,6 +11,7 @@ import rerun as rr
 import rerun.blueprint as rrb
 
 # case: (modes, extra view) -- each mode becomes one column of the viewer.
+# "cycles P" plots the velocity cycle by cycle, with a close-up of the 20 ms around the first cycle at position P.
 CASES = {
     "slowdown-override": (["vdown-acc20k-dec5k", "vdown-acc5k-dec20k"], "acceleration"),
     "acc-override-timing": (["acc-during-ramp", "acc-during-cruise"], "acceleration"),
@@ -112,6 +113,9 @@ CASES = {
     "buffer-auto-rewind": (["loop-auto", "loop-flat", "loop-app"], None),
     "buffer-two-channels": (["twobuf-tie", "twobuf-late"], None),
     "buffer-wait-deceleration": (["bufwait-idle", "bufwait-dec", "bufwait-dec-slowed"], None),
+    "slowdown-factor": (["slowfactor-1", "slowfactor-2", "slowfactor-4"], "cycles 300"),
+    "slowdown-factor-change": (["slowfactor-change", "slowfactor-overridevel"], "cycles 300"),
+    "slowdown-factor-stop": (["slowfactor-stop-1", "slowfactor-stop-2", "slowfactor-stop-4"], "cycles 500"),
 }
 COLORS = [[31, 119, 180], [255, 127, 14], [44, 160, 44]]
 
@@ -123,6 +127,9 @@ def load(path):
 
 def record(case, source, output):
     modes, extra = CASES[case]
+    close_up = None
+    if extra and extra.startswith("cycles "):
+        close_up, extra = float(extra.split()[1]), None
     if output.exists():
         raise SystemExit(f"Output exists: {output}")
     with rr.RecordingStream(f"wmx3-{case}") as stream:
@@ -140,6 +147,12 @@ def record(case, source, output):
             for name in ("command", "velocity", "acceleration", "op_state", "detail_op_state"):
                 for i in range(axes):
                     stream.log(f"{mode}/{name}/axis{i}", rr.SeriesLines(colors=COLORS[i], names=f"axis{i}"), static=True)
+            if close_up is not None:
+                # The viewer averages dense series by default, which would hide a velocity that alternates every cycle.
+                for i in range(axes):
+                    stream.log(f"{mode}/velocity/axis{i}", rr.SeriesLines(
+                        colors=COLORS[i], names=f"axis{i}", aggregation_policy="Off", interpolation_mode="StepAfter"), static=True)
+                middle = next(int(r["cycle"]) for r in rows if float(r["axis0_command"]) >= close_up) - zero
             before = [0.0] * axes
             points = []
             for r in rows:
@@ -170,6 +183,10 @@ def record(case, source, output):
                 views.append(rrb.Spatial2DView(origin=f"{mode}/path", name="path (Y up)"))
             elif extra:
                 views.append(ts(extra, extra))
+            if close_up is not None:
+                around = [rr.TimeRangeBoundary.absolute(seconds=(middle + d) * ms / 1000) for d in (-10, 10)]
+                views.append(rrb.TimeSeriesView(origin=f"{mode}/velocity", name=f"velocity, 20 ms around position {close_up:g}",
+                                                axis_x=rrb.TimeAxis(view_range=rr.TimeRange(*around))))
             views += [ts("op_state", "op_state"), rrb.TextLogView(origin=f"{mode}/events", name="API calls")]
             shares = [3, 3] + [2] * (len(views) - 4) + [1.5, 1.5]
             columns.append(rrb.Vertical(*views, row_shares=shares))
