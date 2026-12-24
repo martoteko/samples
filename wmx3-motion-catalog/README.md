@@ -2,7 +2,7 @@
 
 This C++ sample runs 100 small comparisons of WMX3 motion, interpolation, synchronization, homing, compensation, buffer and event functions, and records every engine cycle. It checks the loaded platform before starting communication and requires Simulation as the only platform.
 
-Use Windows, WMX3 3.7.0.0 Windows Edition with Simulation selected, and an x64 Visual Studio Developer PowerShell with the **Desktop development with C++** workload and Windows SDK installed. Stop any existing WMX3 communication session before running the sample.
+On Windows, use WMX3 3.7.0.0 Windows Edition with Simulation selected, and an x64 Visual Studio Developer PowerShell with the **Desktop development with C++** workload and Windows SDK installed. Stop any existing WMX3 communication session before running the sample.
 
 ```powershell
 $sdk = 'C:\Program Files\SoftServo\WMX3_37u0'
@@ -18,6 +18,23 @@ Convert the CSV files of one case to a Rerun recording:
 python -m pip install rerun-sdk==0.47.0
 python to_rrd.py remaining-time-trigger logs remaining-time-trigger.rrd
 ```
+
+## Linux
+
+The same source also builds on x86_64 Linux. Install WMX3 and the Rerun environment with [`setup-linux.sh`](../wmx3-single-axis/setup-linux.sh) of the single-axis sample, then run:
+
+```bash
+sudo ../wmx3-single-axis/setup-linux.sh
+./build.sh
+./build/motion /opt/wmx3 logs trig-remdist trig-remtime
+/opt/rerun-venv/bin/python to_rrd.py remaining-time-trigger logs remaining-time-trigger.rrd
+```
+
+It was tried on Ubuntu 24.04 with a kernel without PREEMPT_RT, in Simulation only. `CreateDevice` can occasionally fail with error 1281 when runs follow each other closely; run the command again.
+
+The Linux engine of WMX3 3.7.0.0 can crash when a cyclic buffer is closed. The modes that use one are `cyclicquit-*` and `refill-*`: the three `cyclicquit-*` modes in sequence crashed it in 2 of 30 runs. A small program that only opens and closes the buffer crashes it too. The sample then exits with code 3. Run the modes that have no CSV yet again.
+
+Some modes react to the motion from the application, so their exact cycles depend on thread scheduling and can differ between runs and platforms.
 
 ## Files
 
