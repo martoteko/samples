@@ -42,14 +42,17 @@ To overlay Windows and Linux runs, put the Windows `position.csv`, `wait.csv` an
 Some cloud environments give no root access. WMX3 then fails with error 259, because it cannot write to `/usr/local/share/.shm`, or with error 1281, because it cannot raise thread priorities. These commands need neither root nor `sudo`:
 
 ```bash
-./setup-linux.sh --unprivileged ~/wmx3
-sdk=~/wmx3/opt/wmx3
-./build.sh $sdk
-./run-unprivileged.sh ./build/motion $sdk position position.csv
-~/wmx3/opt/rerun-venv/bin/python to_rrd.py . comparison-states.rrd
+dir=$HOME/wmx3    # any directory you can write to
+./setup-linux.sh --unprivileged "$dir"
+sdk=$dir/opt/wmx3
+./build.sh "$sdk"
+./run-unprivileged.sh ./build/motion "$sdk" position position.csv
+./run-unprivileged.sh ./build/motion "$sdk" wait wait.csv
+./run-unprivileged.sh ./build/motion "$sdk" trigger trigger.csv
+"$dir"/opt/rerun-venv/bin/python to_rrd.py . comparison-states.rrd
 ```
 
-`run-unprivileged.sh` also runs the other samples. It loads a small library, `unprivileged.c`, that keeps those files in `/tmp/wmx3-<user ID>` and leaves the engine threads at normal priority. WMX3 itself is not modified, but this is not a setup supported by the vendor. Use it only to record simulations, never with real hardware or to judge real-time behavior. Do not run it at the same time as WMX3 started by another user.
+`run-unprivileged.sh` also runs the other samples. Error 1281 can still occur when runs follow each other closely; run that mode again. It loads a small library, `unprivileged.c`, that keeps those files in `/tmp/wmx3-<user ID>` and leaves the engine threads at normal priority. WMX3 itself is not modified, but this is not a setup supported by the vendor. Use it only to record simulations, never with real hardware or to judge real-time behavior. Do not run it at the same time as WMX3 started by another user. If root ran WMX3 earlier on the same machine, a leftover `/dev/shm/sem.CoordinateExecDataMutex.mtx` makes it fail with error 263 until root deletes that file.
 
 ## Rerun recording
 
