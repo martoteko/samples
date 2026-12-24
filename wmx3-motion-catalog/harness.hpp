@@ -1,7 +1,9 @@
 // Shared recording harness: one Simulation session, many short experiments.
 #pragma once
+#ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
+#endif
 #include <WMX3Api.h>
 #include <CoreMotionApi.h>
 #include <AdvancedMotionApi.h>
@@ -26,6 +28,10 @@
 
 using namespace wmx3Api;
 using namespace std::chrono_literals;
+
+#ifndef _WIN32
+inline void Sleep(unsigned ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+#endif
 
 constexpr int axis_count = 3;
 constexpr unsigned channel = 0;

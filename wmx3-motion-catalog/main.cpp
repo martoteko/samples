@@ -31,7 +31,11 @@ Session::~Session() {
 }
 
 void Session::open(const std::filesystem::path& sdk) {
+#ifdef _WIN32
     const auto directory = sdk.wstring() + L"\\";
+#else
+    const auto directory = sdk.string() + "/";
+#endif
     check(api.CreateDevice(directory.c_str(), DeviceType::DeviceTypeNormal, timeout_ms), "CreateDevice");
     opened_ = true;
     // Refuse to run on anything but the simulation platform.
@@ -238,7 +242,7 @@ int main(int argc, char** argv) {
     Catalog catalog;
     for (const auto add : registry()) add(catalog);
     if (argc < 4) {
-        std::cerr << "Usage: motion.exe <SDK directory> <output directory> <mode>...\nModes:";
+        std::cerr << "Usage: motion <SDK directory> <output directory> <mode>...\nModes:";
         for (const auto& [name, _] : catalog) std::cerr << ' ' << name;
         std::cerr << '\n';
         return 2;
