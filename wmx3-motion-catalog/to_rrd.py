@@ -101,6 +101,7 @@ CASES = {
     "cyclic-buffer-refill": (["refill-intime", "refill-late", "refill-late-maxacc"], "acceleration"),
     "cyclic-buffer-abort": (["cyclicquit-abort", "cyclicquit-quickstop", "cyclicquit-stop"], "acceleration"),
     "touch-probe-latch": (["probe-v1000", "probe-v2000", "probe-v5000"], "output"),
+    "touch-probe-arm": (["probe-arm-low", "probe-arm-high", "probe-arm-reedge"], "input"),
     "touch-probe-mode": (["probe-first", "probe-last", "probe-first-read"], "output"),
     "pso-speed": (["pso-v2000", "pso-v9000", "pso-v20000"], "output"),
     "pso-return": (["pso-return-700", "pso-return-500"], "output"),
@@ -144,6 +145,9 @@ def record(case, source, output):
             points = []
             for r in rows:
                 stream.set_time("time", duration=(int(r["cycle"]) - zero) * ms / 1000)
+                if extra == "input":
+                    stream.set_time("cycle_counter", sequence=int(r["cycle"]))
+                    stream.log(f"{mode}/input", rr.Scalars(int(r["input"])))
                 p = [float(r[f"axis{i}_command"]) for i in range(axes)]
                 for i in range(axes):
                     v = float(r[f"axis{i}_velocity"])

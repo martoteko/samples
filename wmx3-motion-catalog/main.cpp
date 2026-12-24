@@ -121,7 +121,7 @@ void Session::reset() {
     }
 }
 
-void Session::start_log() {
+void Session::start_log(bool log_input) {
     frames.clear();
     events.clear();
     reader_error_ = nullptr;
@@ -132,7 +132,8 @@ void Session::start_log() {
     log_open_ = true;
     check(log.SetMemoryLog(channel, &axes, &options), "SetMemoryLog");
     IOAddress output(0, 0, 8);  // Address, bit, size in bits.
-    check(log.SetMemoryIOLog(channel, nullptr, 0, &output, 1), "SetMemoryIOLog");
+    IOAddress input(0, 0, 8);
+    check(log.SetMemoryIOLog(channel, log_input ? &input : nullptr, log_input ? 1 : 0, &output, 1), "SetMemoryIOLog");
     check(log.StartMemoryLog(channel), "StartMemoryLog");
     recording_ = true;
     reading_ = true;
@@ -167,9 +168,9 @@ void Session::stop_log() {
     if (reader_error_) std::rethrow_exception(reader_error_);
 }
 
-void Session::record(const std::function<void(Session&)>& experiment) {
+void Session::record(const std::function<void(Session&)>& experiment, bool log_input) {
     reset();
-    start_log();
+    start_log(log_input);
     try {
         experiment(*this);
         settle();
@@ -219,7 +220,7 @@ void Session::settle() {
     }
 }
 
-void Session::write(const std::filesystem::path& output, int axes) const {
+void Session::write(const std::filesystem::path& output, int axes, bool log_input) const {
     if (std::filesystem::exists(output)) throw std::runtime_error("Output exists: " + output.string());
     auto temporary = output;
     temporary += ".partial";
@@ -228,6 +229,7 @@ void Session::write(const std::filesystem::path& output, int axes) const {
     for (int i = 0; i < axes; ++i) {
         for (const char* field : {"command", "feedback", "velocity", "op_state", "detail_op_state"}) csv << ",axis" << i << '_' << field;
     }
+    if (log_input) csv << ",input";
     csv << ",output,event\n" << std::setprecision(12);
     std::size_t written = 0;
     for (std::size_t n = 0; n < frames.size(); ++n) {
@@ -238,6 +240,7 @@ void Session::write(const std::filesystem::path& output, int axes) const {
             const auto& a = frame.logAxisData[i];
             csv << ',' << a.commandPos << ',' << a.feedbackPos << ',' << a.commandVelocity << ',' << a.opState << ',' << a.detailOpState;
         }
+        if (log_input) csv << ',' << (static_cast<unsigned char>(frame.logIOData.input[0]) & 1);
         csv << ',' << static_cast<int>(static_cast<unsigned char>(frame.logIOData.output[0])) << ",\"";
         const auto range = events.equal_range(frame.cycleCounter);
         for (auto e = range.first; e != range.second; ++e, ++written) csv << (e == range.first ? "" : "; ") << e->second;
@@ -271,8 +274,8 @@ int main(int argc, char** argv) {
             const auto& experiment = catalog.at(argv[i]);
             std::cout << argv[i] << std::endl;
             try {
-                session->record(experiment.run);
-                session->write(directory / (std::string(argv[i]) + ".csv"), experiment.axes);
+                session->record(experiment.run, experiment.log_input);
+                session->write(directory / (std::string(argv[i]) + ".csv"), experiment.axes, experiment.log_input);
             } catch (const std::exception& e) {
                 std::cout << "  FAILED: " << e.what() << std::endl;
                 ++failures;
