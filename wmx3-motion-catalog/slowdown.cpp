@@ -35,16 +35,33 @@ static void add_slowdown(Catalog& m) {
             started(s);
             s.until_idle();
         }};
-        // --- Stop during cruise ---
-        m["slowfactor-stop-" + std::to_string(factor)] = {1, [=](S& s) {
+    }
+
+    // --- Stop during cruise, called a chosen number of cycles after the position advanced to 500 ---
+    // The effect depends on whether the engine handles the stop right after a profile step or after a cycle without one.
+    const auto stop = [](unsigned factor, int wait, bool quick) {
+        return [=](S& s) {
             restore_later(s);
             change(s, factor);
             s.must("StartPos(1000)", [&] { return s.start(0, 1000); });
-            s.until_pos(500);
-            s.must("Stop", [&] { return s.core.motion->Stop(0, accel); });
+            long long step = 0;
+            s.until("position 500", [&](const auto& x) {
+                step = x.cycleCounter[0];
+                return x.axesStatus[0].posCmd >= 500;
+            });
+            s.until("cycle", [&](const auto& x) { return x.cycleCounter[0] >= step + wait; });
+            if (quick) s.must("ExecQuickStop", [&] { return s.core.motion->ExecQuickStop(0); });
+            else s.must("Stop", [&] { return s.core.motion->Stop(0, accel); });
             s.until_idle();
-        }};
+        };
+    };
+    m["slowfactor-stop-1"] = {1, stop(1, 0, false)};
+    m["slowfactor-quickstop-1"] = {1, stop(1, 0, true)};
+    for (const int wait : {0, 1}) {
+        m["slowfactor-stop-2-wait" + std::to_string(wait)] = {1, stop(2, wait, false)};
+        m["slowfactor-quickstop-2-wait" + std::to_string(wait)] = {1, stop(2, wait, true)};
     }
+    for (const int wait : {0, 1, 2, 3}) m["slowfactor-stop-4-wait" + std::to_string(wait)] = {1, stop(4, wait, false)};
 
     // --- Half speed for the middle of one move: slowdown factor or velocity override ---
     m["slowfactor-change"] = {1, [](S& s) {
