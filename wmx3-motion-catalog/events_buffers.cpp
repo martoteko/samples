@@ -80,6 +80,41 @@ void read_probe(S& s) {
     s.note("latched " + std::to_string(latched) + " value " + number(value));
 }
 
+void inspect_probe(S& s, const std::string& checkpoint) {
+    bool latched = false;
+    check(s.events_api.IsSoftwareTouchProbeLatched(0, &latched), "IsSoftwareTouchProbeLatched");
+    s.note(checkpoint + " latched " + std::to_string(latched));
+}
+
+void probe_arm(S& s, bool initially_high, bool new_edge) {
+    const ProbeSetup p{std::make_shared<simuApi::Simu>(&s.api)};
+    s.defer([&s, p] {
+        s.events_api.EnableSoftwareTouchProbe(0, false);
+        p.simu->SetInBit(0, 0, 0);
+        p.simu->ClearInBit(0, 0);
+    });
+    p.input(s, false);
+    check(s.events_api.SetSoftwareTouchProbe(0, false, 0, 0, 0, true, Probe::LatchFirst),
+          "SetSoftwareTouchProbe");
+    s.must("StartPos", [&] { return s.start(0, 1000); });
+    s.until_pos(200);
+    if (initially_high) p.input(s, true);
+    s.until_pos(300);
+    s.must("EnableSoftwareTouchProbe", [&] { return s.events_api.EnableSoftwareTouchProbe(0, true); });
+    s.until_pos(400);
+    inspect_probe(s, "after enable");
+    if (initially_high && new_edge) {
+        p.input(s, false);
+        s.until_pos(500);
+        inspect_probe(s, "after falling edge");
+    }
+    s.until_pos(600);
+    if (new_edge) p.input(s, true);
+    s.until_pos(700);
+    inspect_probe(s, "final check");
+    read_probe(s);
+}
+
 // --- PSO ---
 void pso(S& s, unsigned ch, Compare::T type, double from, double to, double interval) {
     EventControl::ComparatorSource source(EventControl::ComparatorSourceType::PosCommand, 0);
@@ -135,6 +170,10 @@ static void add_events_buffers(Catalog& m) {
     m["probe-first"] = {1, two_edges(Probe::LatchFirst, false)};
     m["probe-last"] = {1, two_edges(Probe::LatchLast, false)};
     m["probe-first-read"] = {1, two_edges(Probe::LatchFirst, true)};
+
+    m["probe-arm-low"] = {1, [](S& s) { probe_arm(s, false, true); }, true};
+    m["probe-arm-high"] = {1, [](S& s) { probe_arm(s, true, false); }, true};
+    m["probe-arm-reedge"] = {1, [](S& s) { probe_arm(s, true, true); }, true};
 
     // 100 points, 10 apart, all passed at constant speed.
     for (int v : {2000, 9000, 20000}) {

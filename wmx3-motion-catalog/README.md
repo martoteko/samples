@@ -19,6 +19,19 @@ python -m pip install rerun-sdk==0.47.0
 python to_rrd.py remaining-time-trigger logs remaining-time-trigger.rrd
 ```
 
+## Software touch probe enable timing
+
+The three `probe-arm-*` modes configure channel 0 while disabled and enable it near
+command position 300 using `EnableSoftwareTouchProbe`. They compare input 0.0 low
+at enable, already high and held, and already high with a new rising edge.
+The CSVs for these modes include the logged input bit in the `input` column.
+The event column records non-destructive latch checks and one final counter read.
+
+```powershell
+.\build\motion.exe $sdk logs probe-arm-low probe-arm-high probe-arm-reedge
+python to_rrd.py touch-probe-arm logs touch-probe-arm.rrd
+```
+
 ## Linux
 
 The same source also builds on x86_64 Linux. Install WMX3 and the Rerun environment with [`setup-linux.sh`](../wmx3-single-axis/setup-linux.sh) of the single-axis sample, then run:

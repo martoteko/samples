@@ -64,8 +64,8 @@ struct Session {
     ~Session();
     void open(const std::filesystem::path& sdk);
     void reset();       // Restore every setting and return all axes to 0.
-    void record(const std::function<void(Session&)>& experiment);
-    void write(const std::filesystem::path& output, int axes) const;
+    void record(const std::function<void(Session&)>& experiment, bool log_input);
+    void write(const std::filesystem::path& output, int axes, bool log_input) const;
 
     CoreMotionStatus status() {
         CoreMotionStatus s;
@@ -128,13 +128,14 @@ private:
     std::atomic<bool> reading_{false};
     std::exception_ptr reader_error_;
 
-    void start_log();
+    void start_log(bool log_input);
     void stop_log();
 };
 
 struct Experiment {
     int axes;
     std::function<void(Session&)> run;
+    bool log_input = false;
 };
 using Catalog = std::map<std::string, Experiment>;
 
