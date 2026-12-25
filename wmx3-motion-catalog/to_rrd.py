@@ -104,6 +104,7 @@ CASES = {
     "touch-probe-latch": (["probe-v1000", "probe-v2000", "probe-v5000"], "output"),
     "touch-probe-arm": (["probe-arm-low", "probe-arm-high", "probe-arm-reedge"], "input"),
     "touch-probe-mode": (["probe-first", "probe-last", "probe-first-read"], "output"),
+    "pso-pulse-width": (["pso-width-0", "pso-width-3", "pso-width-8"], "output"),
     "pso-speed": (["pso-v2000", "pso-v9000", "pso-v20000"], "output"),
     "pso-return": (["pso-return-700", "pso-return-500"], "output"),
     "event-options": (["evopt-none", "evopt-disable", "evopt-single"], None),
@@ -154,12 +155,18 @@ def record(case, source, output):
                     stream.log(f"{mode}/velocity/axis{i}", rr.SeriesLines(
                         colors=COLORS[i], names=f"axis{i}", aggregation_policy="Off", interpolation_mode="StepAfter"), static=True)
                 middle = next(int(r["cycle"]) for r in rows if float(r["axis0_command"]) >= close_up) - zero
+            pulse_width = case == "pso-pulse-width"
+            if pulse_width:
+                stream.log(f"{mode}/output", rr.SeriesLines(
+                    names="output 0.0", aggregation_policy="Off", interpolation_mode="StepAfter"), static=True)
+                first = next(int(r["cycle"]) for r in rows if int(r["output"]) & 1) - zero
             before = [0.0] * axes
             points = []
             for r in rows:
                 stream.set_time("time", duration=(int(r["cycle"]) - zero) * ms / 1000)
-                if extra == "input":
+                if extra == "input" or pulse_width:
                     stream.set_time("cycle_counter", sequence=int(r["cycle"]))
+                if extra == "input":
                     stream.log(f"{mode}/input", rr.Scalars(int(r["input"])))
                 p = [float(r[f"axis{i}_command"]) for i in range(axes)]
                 for i in range(axes):
@@ -185,6 +192,10 @@ def record(case, source, output):
             views = [ts("command", f"{mode}: position"), ts("velocity", "velocity")]
             if extra == "path":
                 views.append(rrb.Spatial2DView(origin=f"{mode}/path", name="path (Y up)"))
+            elif pulse_width:
+                around = [rr.TimeRangeBoundary.absolute(seconds=(first + d) * ms / 1000) for d in (-5, 25)]
+                views.append(rrb.TimeSeriesView(origin=f"{mode}/output", name="output 0.0, 30 ms close-up",
+                                                axis_x=rrb.TimeAxis(view_range=rr.TimeRange(*around))))
             elif extra:
                 views.append(ts(extra, extra))
             if close_up is not None:

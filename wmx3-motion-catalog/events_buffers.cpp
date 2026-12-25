@@ -116,10 +116,10 @@ void probe_arm(S& s, bool initially_high, bool new_edge) {
 }
 
 // --- PSO ---
-void pso(S& s, unsigned ch, Compare::T type, double from, double to, double interval) {
+void pso(S& s, unsigned ch, Compare::T type, double from, double to, double interval, double min_duration_ms = 0) {
     EventControl::ComparatorSource source(EventControl::ComparatorSourceType::PosCommand, 0);
     EventControl::PSOOutput output(EventControl::PSOOutputType::IOOutput, 0, static_cast<unsigned char>(ch), false);
-    check(s.events_api.SetPSOConfig(ch, type, &source, &output, 0), "SetPSOConfig");
+    check(s.events_api.SetPSOConfig(ch, type, &source, &output, min_duration_ms), "SetPSOConfig");
     check(s.events_api.SetPSOIntervalData(ch, from, to, interval), "SetPSOIntervalData");
     s.defer([&s, ch] { s.events_api.StopPSO(ch); });
     check(s.events_api.StartPSO(ch), "StartPSO");
@@ -180,6 +180,12 @@ static void add_events_buffers(Catalog& m) {
         m["pso-v" + std::to_string(v)] = {1, [v](S& s) {
             pso(s, 0, Compare::Equal, 1495, 2495, 10);
             s.start(0, 4000, trapezoid(v, 200000));
+        }};
+    }
+    for (int width_ms : {0, 3, 8}) {
+        m["pso-width-" + std::to_string(width_ms)] = {1, [width_ms](S& s) {
+            pso(s, 0, Compare::Equal, 500, 511, 5, width_ms);
+            s.must("StartPos", [&] { return s.start(0, 1000); });
         }};
     }
     const auto round_trip = [](double far_end) {
