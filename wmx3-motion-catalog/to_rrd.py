@@ -102,6 +102,7 @@ CASES = {
     "cyclic-buffer-refill": (["refill-intime", "refill-late", "refill-late-maxacc"], "acceleration"),
     "cyclic-buffer-abort": (["cyclicquit-abort", "cyclicquit-quickstop", "cyclicquit-stop"], "acceleration"),
     "touch-probe-latch": (["probe-v1000", "probe-v2000", "probe-v5000"], "output"),
+    "touch-probe-reenable": (["probe-reenable-control", "probe-reenable-toggle"], "input"),
     "touch-probe-arm": (["probe-arm-low", "probe-arm-high", "probe-arm-reedge"], "input"),
     "touch-probe-mode": (["probe-first", "probe-last", "probe-first-read"], "output"),
     "pso-speed": (["pso-v2000", "pso-v9000", "pso-v20000"], "output"),
