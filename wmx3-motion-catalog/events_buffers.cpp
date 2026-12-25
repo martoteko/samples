@@ -186,6 +186,8 @@ static void add_events_buffers(Catalog& m) {
         m["pso-width-" + std::to_string(width_ms)] = {1, [width_ms](S& s) {
             pso(s, 0, Compare::Equal, 500, 511, 5, width_ms);
             s.must("StartPos", [&] { return s.start(0, 1000); });
+            s.until_pos(999);
+            s.until_idle();
         }};
     }
     const auto round_trip = [](double far_end) {
