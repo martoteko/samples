@@ -9,6 +9,7 @@
 | dotnet/ | 構想 | C# の P/Invoke |
 | [python/](python/README.md) | 実装済み | Python 3.10+、ctypes |
 | [zig/](zig/README.md) | 実装済み | Zig 0.14.1、@cImport |
+| [go/](go/README.md) | 実装済み | Go 1.20 以上、cgo |
 
 ## 言語を追加するとき
 
