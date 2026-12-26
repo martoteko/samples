@@ -4,8 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 use wmx3c::{
-    abi_version, AxisStatus, Device, Error, LogSample, Profile, ABI_VERSION, AXIS_IDLE,
-    ENGINE_COMMUNICATING, WAIT_TIMEOUT,
+    abi_version, AxisStatus, Device, Error, Log, LogSample, Profile, WaitOutcome, ABI_VERSION,
+    AXIS_IDLE, ENGINE_COMMUNICATING, WAIT_TIMEOUT,
 };
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -54,52 +54,54 @@ fn digital_io(dev: &mut Device) -> Result {
     Err("output mismatch".into())
 }
 
-fn record_move(dev: &mut Device, profile: Profile, start: f64) -> Result {
-    let mut samples = [LogSample::default(); 100];
-    let mut last_cycle = None;
-    let mut total = 0;
-    dev.log_start(0, AXIS)?;
-    dev.move_relative(AXIS, 200., profile)?;
-    let deadline = Instant::now() + Duration::from_millis(TIMEOUT_MS.into());
-    loop {
-        // A short timeout leaves motion active. Drain before waiting again.
-        let stopped = match dev.wait(AXIS, 20) {
-            Ok(()) => {
-                dev.log_stop()?;
-                true
-            }
-            Err(Error::Native(WAIT_TIMEOUT)) => false,
-            Err(e) => return Err(e.into()),
-        };
+#[derive(Default)]
+struct Cycles {
+    last: Option<i64>,
+    total: usize,
+}
+
+impl Cycles {
+    // Both states allow reads. Only an empty read after stop completes the log.
+    fn drain<S>(&mut self, log: &mut Log<'_, S>, deadline: Instant) -> Result {
+        let mut samples = [LogSample::default(); 100];
         loop {
             if Instant::now() >= deadline {
                 return Err("move or log drain timed out".into());
             }
-            let batch = dev.log_read(&mut samples)?;
+            let batch = log.read(&mut samples)?;
             if batch.overflow {
                 return Err("log overflow".into());
             }
             if batch.samples.is_empty() {
-                break;
+                return Ok(());
             }
             for sample in batch.samples {
-                if last_cycle.is_some_and(|cycle| sample.cycle != cycle + 1) {
+                if self.last.is_some_and(|cycle| sample.cycle != cycle + 1) {
                     return Err("missing log cycle".into());
                 }
-                last_cycle = Some(sample.cycle);
-                total += 1;
+                self.last = Some(sample.cycle);
+                self.total += 1;
             }
         }
-        if stopped {
-            break;
-        }
     }
-    dev.log_close()?;
-    if total == 0 {
+}
+
+fn record_move(dev: &mut Device, profile: Profile, start: f64) -> Result {
+    let mut cycles = Cycles::default();
+    let mut recording = dev.record(0, AXIS)?;
+    recording.move_relative(200., profile)?;
+    let deadline = Instant::now() + Duration::from_millis(TIMEOUT_MS.into());
+    while recording.wait_for_idle(Duration::from_millis(20))? == WaitOutcome::TimedOut {
+        cycles.drain(&mut recording, deadline)?;
+    }
+    let mut stopped = recording.stop()?;
+    cycles.drain(&mut stopped, deadline)?;
+    stopped.close()?;
+    if cycles.total == 0 {
         return Err("empty log".into());
     }
     at_position(dev, start + 200.)?;
-    println!("Relative +200: {total} consecutive samples");
+    println!("Relative +200: {} consecutive samples", cycles.total);
     Ok(())
 }
 
@@ -175,7 +177,6 @@ fn exercise(dev: &mut Device) -> Result {
     if result.is_err() {
         cleanup(&mut result, "stop", dev.stop(AXIS));
         cleanup(&mut result, "wait", dev.wait(AXIS, TIMEOUT_MS));
-        cleanup(&mut result, "close log", dev.log_close());
     }
     cleanup(
         &mut result,

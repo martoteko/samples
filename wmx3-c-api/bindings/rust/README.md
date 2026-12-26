@@ -49,7 +49,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - `Device::open` は Simulation 専用です。`open_with` の `OpenOptions` で実機許可とエンジン常駐を指定できます。通信・サーボ・移動の開始と停止は明示的に行います。
 - `Device` は開いたスレッドで使います。`close(self)` は終了エラーを返し、途中で関数を抜けた場合は `Drop` がハンドルを閉じます。
 - タイムアウトはミリ秒です。`Err(Error::Native(WAIT_TIMEOUT))` を受けても軸は自動停止しません。状態構造体のフラグは C ABI と同じ 0/1、ビット I/O とサーボ設定の引数は Rust の bool です。
-- `log_read` は渡したバッファの有効範囲を借用した `LogBatch` を返します。`overflow` を確認し、`log_stop` 後は空になるまで読み、`log_close` で解放します。短い待機と読み出しを組み合わせる例は [結合テスト](tests/simulation.rs) にあります。
+- 既存の `log_start`、`log_read`、`log_stop`、`log_close` は引き続き利用できます。新規コードでは [記録用ガード](src/log.rs) を使うと、早期リターン時にもログの解放を試みます。
+
+## ログの所有権と待機
+
+`Device::record(channel, axis)` はデバイスを排他的に借用します。`Log<Recording>` の `stop(self)` は記録を停止し、残ったデータを読み出せる `Log<Draining>` を返します。停止後はもう一度 `stop` を呼べません。
+
+次は通信中の軸で短い待機を繰り返す例です。実際の移動、全体の制限時間、ログの連続性検査、異常時の軸停止は [all_apis](examples/all_apis.rs) を参照してください。
+
+```rust
+use std::time::Duration;
+use wmx3c::{Device, LogSample, WaitOutcome};
+
+fn observe(dev: &mut Device) -> Result<(), Box<dyn std::error::Error>> {
+    let mut buf = [LogSample::default(); 100];
+    let mut recording = dev.record(0, 1)?;
+    while recording.wait_for_idle(Duration::from_millis(20))? == WaitOutcome::TimedOut {
+        let batch = recording.read(&mut buf)?;
+        if batch.overflow { return Err("log overflow".into()); }
+        println!("{} samples", batch.samples.len());
+    }
+    let mut stopped = recording.stop()?;
+    loop {
+        let batch = stopped.read(&mut buf)?;
+        if batch.overflow { return Err("log overflow".into()); }
+        if batch.samples.is_empty() { break; }
+        println!("{} samples", batch.samples.len());
+    }
+    stopped.close()?;
+    Ok(())
+}
+```
+
+- `wait_for_idle` は正の端数をミリ秒単位で切り上げ、0 と 4294967294 ms を超える値を拒否します。SDK の待機タイムアウトだけを `WaitOutcome::TimedOut` に変換します。タイムアウト後も動作と記録は続きます。
+- `LogBatch` はバッファだけを借用し、サンプルをコピーしません。スライスの使用中に同じバッファへ再度読み込むとコンパイルエラーになります。
+- `stop()` はログ記録を止めます。軸の減速停止を指示する操作は `stop_motion()` です。`Drop` は軸の停止やサーボ OFF を行いません。
+- `close(self)` は未読データを破棄し、解放エラーを返します。途中で `?` による早期リターンやパニックの巻き戻しが起きると、`Drop` が解放を試みます。この場合、解放エラーは呼び出し元に返りません。
 
 ## 結合テスト
 

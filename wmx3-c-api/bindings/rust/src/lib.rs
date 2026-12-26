@@ -1,7 +1,9 @@
 //! Safe, thread-bound access to the WMX3 C ABI v1.
 //! Timeouts are finite milliseconds. Motion commands return on acceptance.
 mod ffi;
+mod log;
 pub use ffi::{AxisStatus, LogSample, Profile, Status};
+pub use log::{Draining, Log, Recording, WaitOutcome};
 use std::ffi::{c_void, CString};
 use std::{fmt, ptr};
 

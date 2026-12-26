@@ -20,6 +20,30 @@ fn check_endpoint(device: &mut Device, target: f64) -> TestResult {
     Err(format!("axis 1 did not settle at {target}").into())
 }
 
+// Return through ? with the log live. The next start on the same channel
+// will fail if the recording guard did not close the native memory log.
+fn abort_recording(device: &mut Device) -> wmx3c::Result<()> {
+    let mut recording = device.record(0, 1)?;
+    recording.read(&mut [])?;
+    Ok(())
+}
+
+fn check_guards(device: &mut Device) -> TestResult {
+    assert_eq!(abort_recording(device), Err(Error::InvalidBuffer));
+    let mut recording = device.record(0, 1)?;
+    assert_eq!(
+        recording.wait_for_idle(Duration::from_millis(100))?,
+        WaitOutcome::Idle
+    );
+    let mut stopped = recording.stop()?;
+    let mut buffer = [LogSample::default(); 8];
+    let batch = stopped.read(&mut buffer)?;
+    drop(stopped);
+    assert!(!batch.overflow);
+    device.record(0, 1)?.stop()?.close()?;
+    Ok(())
+}
+
 fn exercise(device: &mut Device) -> TestResult {
     let mut states = [AxisStatus::default(); 2];
     let status = device.snapshot(&[1, 0], &mut states)?;
@@ -30,6 +54,11 @@ fn exercise(device: &mut Device) -> TestResult {
     {
         return Err("expected an idle simulation axis 1".into());
     }
+    // Only the SDK wait timeout becomes a polling outcome.
+    assert_eq!(
+        device.wait_for_idle(u32::MAX, Duration::from_millis(20)),
+        Err(Error::Native(-1))
+    );
     let original = device.read_output_byte(0)?;
     let io = (|| -> TestResult {
         device.write_output_bit(0, 2, original & 4 == 0)?;
@@ -44,6 +73,7 @@ fn exercise(device: &mut Device) -> TestResult {
 
     let motion = (|| -> TestResult {
         device.set_servo(1, true, MS)?;
+        check_guards(device)?;
         let start = device.axis_status(1)?.command_position;
         let profile = Profile {
             velocity: 1000.,

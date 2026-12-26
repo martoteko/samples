@@ -36,6 +36,10 @@ fn all_apis_example_covers_header() {
             "open" => "Device::open(".to_owned(),
             "get_status" => ".snapshot(".to_owned(),
             "get_axis_status" => ".axis_status(".to_owned(),
+            "log_start" => "dev.record(".to_owned(),
+            "log_read" => "log.read(".to_owned(),
+            "log_stop" => "recording.stop(".to_owned(),
+            "log_close" => "stopped.close(".to_owned(),
             method => format!(".{method}("),
         };
         assert!(
