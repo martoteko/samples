@@ -7,7 +7,7 @@ pub const Status = c.wmx3c_status;
 pub const AxisStatus = c.wmx3c_axis_status;
 pub const LogSample = c.wmx3c_log_sample;
 pub const LogBatch = struct { samples: []const LogSample, overflow: bool };
-pub const Error = error{ Native, WaitTimeout, Closed, WrongThread, InvalidArgument, AbiMismatch };
+pub const Error = error{ Native, WaitTimeout, Closed, WrongThread, OutOfMemory, LogOverflow, InvalidArgument, AbiMismatch };
 threadlocal var code: i32 = 0;
 /// Last failed native call on this thread.
 pub fn lastCode() i32 {
@@ -28,9 +28,32 @@ pub fn errorMessage(rc: i32, buf: *[c.WMX3C_ERROR_CAPACITY]u8) Error![]const u8 
 }
 pub const Options = struct { timeout_ms: u32 = 5000, allow_hardware: bool = false, keep_engine: bool = false };
 
-/// Single owner. Never copy an open Device.
+// A Zig value can be copied. Keep native pointers in one thread-local table
+// and distinguish successive opens even when the SDK reuses an address.
+const Entry = struct {
+    handle: *c.wmx3c_device,
+    log_id: ?u64 = null,
+};
+threadlocal var live: std.AutoHashMapUnmanaged(u64, Entry) = .empty;
+var sequence = std.atomic.Value(u64).init(1);
+
+fn nextId() u64 {
+    return sequence.fetchAdd(1, .monotonic);
+}
+
+fn forget(id: u64) void {
+    _ = live.remove(id);
+    if (live.count() == 0) {
+        live.deinit(std.heap.c_allocator);
+        live = .empty;
+    }
+}
+
+pub const WaitOutcome = enum { idle, timed_out };
+
+/// Copies share one open lifetime. Closing any copy invalidates every alias.
 pub const Device = struct {
-    handle: ?*c.wmx3c_device,
+    id: u64,
     owner: std.Thread.Id,
     pub fn open(dir: [:0]const u8, options: Options) Error!Device {
         if (abiVersion() != c.WMX3C_ABI_VERSION) return error.AbiMismatch;
@@ -40,16 +63,32 @@ pub const Device = struct {
         if (options.keep_engine) flags |= c.WMX3C_OPEN_KEEP_ENGINE;
         var handle: ?*c.wmx3c_device = null;
         try check(c.wmx3c_open(dir.ptr, flags, options.timeout_ms, &handle));
-        return .{ .handle = handle, .owner = std.Thread.getCurrentId() };
+        errdefer _ = c.wmx3c_close(handle);
+        const id = nextId();
+        try live.put(std.heap.c_allocator, id, .{ .handle = handle.? });
+        return .{ .id = id, .owner = std.Thread.getCurrentId() };
+    }
+    fn entry(self: *const Device) Error!*Entry {
+        if (self.owner != std.Thread.getCurrentId()) return error.WrongThread;
+        return live.getPtr(self.id) orelse error.Closed;
     }
     fn get(self: *const Device) Error!*c.wmx3c_device {
-        if (self.owner != std.Thread.getCurrentId()) return error.WrongThread;
-        return self.handle orelse error.Closed;
+        return (try self.entry()).handle;
     }
     pub fn close(self: *Device) Error!void {
         const handle = try self.get();
-        self.handle = null;
+        forget(self.id); // C consumes the handle even on error.
         try check(c.wmx3c_close(handle));
+    }
+    /// Best effort for defer/errdefer. Use close to report failures.
+    pub fn deinit(self: *Device) void {
+        const saved = code;
+        defer code = saved;
+        self.close() catch {};
+    }
+    pub fn record(self: *const Device, channel: u32, axis: u32) Error!Recording {
+        try self.logStart(channel, axis);
+        return .{ .device = self.*, .id = (try self.entry()).log_id.? };
     }
     pub fn getStatus(self: *const Device, axes: []const u32, out: []AxisStatus) Error!Status {
         if (axes.len != out.len or axes.len > std.math.maxInt(u32)) return error.InvalidArgument;
@@ -74,7 +113,9 @@ pub const Device = struct {
     }
 
     pub fn stopCommunication(self: *const Device, timeout: u32) Error!void {
-        try check(c.wmx3c_stop_communication(try self.get(), timeout));
+        const state = try self.entry();
+        try check(c.wmx3c_stop_communication(state.handle, timeout));
+        state.log_id = null;
     }
 
     pub fn setServo(self: *const Device, axis: u32, on: bool, timeout: u32) Error!void {
@@ -117,6 +158,14 @@ pub const Device = struct {
         try check(c.wmx3c_stop(try self.get(), axis));
     }
 
+    pub fn waitForIdle(self: *const Device, axis: u32, timeout: u32) Error!WaitOutcome {
+        self.wait(axis, timeout) catch |err| switch (err) {
+            error.WaitTimeout => return .timed_out,
+            else => return err,
+        };
+        return .idle;
+    }
+
     pub fn wait(self: *const Device, axis: u32, timeout: u32) Error!void {
         try check(c.wmx3c_wait(try self.get(), axis, timeout));
     }
@@ -154,7 +203,9 @@ pub const Device = struct {
     }
 
     pub fn logStart(self: *const Device, channel: u32, axis: u32) Error!void {
-        try check(c.wmx3c_log_start(try self.get(), channel, axis));
+        const state = try self.entry();
+        try check(c.wmx3c_log_start(state.handle, channel, axis));
+        state.log_id = nextId();
     }
 
     pub fn logStop(self: *const Device) Error!void {
@@ -162,9 +213,47 @@ pub const Device = struct {
     }
 
     pub fn logClose(self: *const Device) Error!void {
-        try check(c.wmx3c_log_close(try self.get()));
+        const state = try self.entry();
+        try check(c.wmx3c_log_close(state.handle));
+        state.log_id = null;
     }
 };
+
+/// A scoped view of one log. Does not own the axis or its motion.
+pub const Recording = struct {
+    device: Device,
+    id: u64,
+
+    fn active(self: *const Recording) Error!void {
+        if ((try self.device.entry()).log_id != self.id) return error.Closed;
+    }
+
+    pub fn stop(self: *const Recording) Error!void {
+        try self.active();
+        try self.device.logStop();
+    }
+
+    /// The returned slice borrows buf until the next write. Null means empty now.
+    pub fn next(self: *const Recording, buf: []LogSample) Error!?[]const LogSample {
+        try self.active();
+        const batch = try self.device.logRead(buf);
+        if (batch.overflow) return error.LogOverflow;
+        return if (batch.samples.len == 0) null else batch.samples;
+    }
+
+    pub fn close(self: *const Recording) Error!void {
+        try self.active();
+        try self.device.logClose();
+    }
+
+    /// Discard unread data on early exit without masking the original failure.
+    pub fn deinit(self: *const Recording) void {
+        const saved = code;
+        defer code = saved;
+        self.close() catch {};
+    }
+};
+
 test "ABI and native errors" {
     try std.testing.expectEqual(@as(u32, 1), abiVersion());
     var buf: [c.WMX3C_ERROR_CAPACITY]u8 = undefined;
@@ -173,7 +262,7 @@ test "ABI and native errors" {
     try std.testing.expectEqual(@as(i32, 65616), lastCode());
 }
 test "invalid buffers and closed handle" {
-    var dev = Device{ .owner = std.Thread.getCurrentId(), .handle = null };
+    var dev = Device{ .owner = std.Thread.getCurrentId(), .id = 0 };
     try std.testing.expectError(error.InvalidArgument, dev.getStatus(&.{0}, &.{}));
     try std.testing.expectError(error.InvalidArgument, dev.logRead(&.{}));
     try std.testing.expectError(error.Closed, dev.close());
@@ -187,6 +276,31 @@ test "x64 ABI layout" {
 }
 
 test "owner check before native call" {
-    var dev = Device{ .owner = std.Thread.getCurrentId() +% 1, .handle = null };
+    var dev = Device{ .owner = std.Thread.getCurrentId() +% 1, .id = 0 };
     try std.testing.expectError(error.WrongThread, dev.close());
+}
+
+test "closing one alias invalidates copies even if the pointer is reused" {
+    const ptr: *c.wmx3c_device = @ptrFromInt(1);
+    const original = Device{ .id = nextId(), .owner = std.Thread.getCurrentId() };
+    try live.put(std.heap.c_allocator, original.id, .{ .handle = ptr });
+    var alias = original;
+    forget(original.id);
+    const newer = nextId();
+    try live.put(std.heap.c_allocator, newer, .{ .handle = ptr });
+    defer forget(newer);
+    try std.testing.expectError(error.Closed, alias.get());
+    try std.testing.expectError(error.Closed, alias.close());
+}
+
+test "stale recording cannot close a subsequent log" {
+    const dev = Device{ .id = nextId(), .owner = std.Thread.getCurrentId() };
+    const old = Recording{ .device = dev, .id = nextId() };
+    try live.put(std.heap.c_allocator, dev.id, .{ .handle = @ptrFromInt(1), .log_id = nextId() });
+    defer forget(dev.id);
+    try std.testing.expectError(error.Closed, old.stop());
+    try std.testing.expectError(error.Closed, old.close());
+    code = -3;
+    old.deinit();
+    try std.testing.expectEqual(@as(i32, -3), lastCode());
 }

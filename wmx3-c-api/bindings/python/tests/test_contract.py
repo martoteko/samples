@@ -28,11 +28,13 @@ class Contract(unittest.TestCase):
         self.assertGreaterEqual(len(names), 29)
         tree = ast.parse((ROOT / "examples/all_apis.py").read_text(encoding="utf-8"))
         used = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
-        # Device opens on construction and closes on context exit.
+        # Device and recording acquire/release their handles at scope boundaries.
+        aliases = {"open": "Device", "close": "Device", "log_start": "recording",
+                   "log_close": "recording", "log_stop": "stop", "log_read": "batches"}
         for name in names:
             function = getattr(wmx._lib, "wmx3c_" + name)
             self.assertIsNotNone(function.argtypes)
-            self.assertIn("Device" if name in ("open", "close") else name, used)
+            self.assertIn(aliases.get(name, name), used)
 
     def test_invalid_arguments(self):
         with self.assertRaises(wmx.WmxError) as error:

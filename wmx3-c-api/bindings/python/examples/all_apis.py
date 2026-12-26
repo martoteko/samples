@@ -47,37 +47,26 @@ def digital_io(dev):
 def record_move(dev, start):
     total = 0
     previous = None
-    dev.log_start(0, AXIS)
-    try:
+    with dev.recording(channel=0, axis=AXIS) as log:
         dev.move_relative(AXIS, 200, PROFILE)
         deadline = monotonic() + 5
-        stopped = False
-        while not stopped:
-            # A short timeout leaves motion active. Drain before waiting again.
-            try:
-                dev.wait(AXIS, 20)
-            except wmx.WmxError as error:
-                if error.code != wmx.WAIT_TIMEOUT:
-                    raise
-            else:
-                dev.log_stop()
-                stopped = True
-
-            while True:
+        while True:
+            idle = dev.wait_for_idle(AXIS, timeout_ms=20)
+            if idle:
+                log.stop()
+            # An empty read while moving only ends the current drain.
+            for batch in log.batches():
                 if monotonic() >= deadline:
-                    raise TimeoutError("Move or log drain timed out")
-                samples, overflow = dev.log_read()
-                if overflow:
-                    raise RuntimeError("Log overflow")
-                if not samples:
-                    break
-                for sample in samples:
+                    raise TimeoutError("Log drain timed out")
+                for sample in batch:
                     if previous is not None and sample.cycle != previous + 1:
                         raise RuntimeError("Missing log cycle")
                     previous = sample.cycle
                     total += 1
-    finally:
-        dev.log_close()
+            if idle:
+                break
+            if monotonic() >= deadline:
+                raise TimeoutError("Move timed out")
     if not total:
         raise RuntimeError("Empty log")
     at_position(dev, start + 200)

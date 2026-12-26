@@ -20,8 +20,8 @@
 | --- | --- | --- |
 | [Rust](rust/src/lib.rs) | `Drop`、所有権を消費する `close`、`!Send` と `!Sync`、ログの RAII ガードと型状態 | 軸の動作と停止を伴う異常系のテストを増やす |
 | [Lua](lua/wmx3c_lua.c) | userdata、`<close>`、ログのイテレータ、複数戻り値を保つ `wmx.check` | 埋め込み先での OS スレッド制約の検査を検討する |
-| [Python](python/wmx3c.py) | `with`、例外、所有スレッド検査 | 本体と終了処理が両方失敗したときの例外をテストする |
-| [Zig](zig/wmx3c.zig) | `@cImport`、エラー集合、呼び出し元のスライス | コピーされたハンドルの二重終了を防ぐ設計を検討する |
+| [Python](python/wmx3c.py) | `with`、ログのイテレータ、例外チェーン、所有スレッド検査 | 大量ログの読み出しコストを計測する |
+| [Zig](zig/wmx3c.zig) | `@cImport`、世代ごとの ID、`errdefer`、借用スライス | 接続管理用のアロケータを選択可能にする |
 | [Go](go/wmx3c.go) | OS スレッドに固定した goroutine、`WaitContext`、`defer` で閉じる記録 | 高頻度のログ取得時の割り当てを計測する |
 | [Blood](blood/device.blood) | linear、型付きエラー、範囲制約、読み取り専用サービス | 記録や通信の寿命も型で表現できるか検討する |
 

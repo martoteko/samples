@@ -43,25 +43,16 @@ fn recordMove(d: *w.Device, start: f64) !void {
     var previous: ?i64 = null;
     var total: usize = 0;
     var timer = try std.time.Timer.start();
-    try d.logStart(0, axis);
-    var stopped = false;
-    errdefer {
-        if (!stopped) d.logStop() catch {};
-        d.logClose() catch {};
-    }
+    const log = try d.record(0, axis);
+    errdefer log.deinit();
     try d.moveRelative(axis, 200, profile);
-    while (!stopped) {
-        // A short wait timeout leaves motion active. Drain before waiting again.
-        if (d.wait(axis, 20)) {
-            try d.logStop();
-            stopped = true;
-        } else |err| if (err != error.WaitTimeout) return err;
-        while (true) {
+    while (true) {
+        const idle = try d.waitForIdle(axis, 20) == .idle;
+        if (idle) try log.stop();
+        if (timer.read() > 5 * std.time.ns_per_s) return error.LogTimeout;
+        while (try log.next(&buf)) |samples| {
             if (timer.read() > 5 * std.time.ns_per_s) return error.LogTimeout;
-            const batch = try d.logRead(&buf);
-            if (batch.overflow) return error.LogOverflow;
-            if (batch.samples.len == 0) break;
-            for (batch.samples) |sample| {
+            for (samples) |sample| {
                 if (previous) |p| {
                     if (sample.cycle != p + 1) return error.MissingCycle;
                 }
@@ -69,11 +60,12 @@ fn recordMove(d: *w.Device, start: f64) !void {
                 total += 1;
             }
         }
+        if (idle) break;
     }
     if (total == 0) return error.EmptyLog;
     _ = try until(d, .{ .position = start + 200 });
     std.debug.print("{d} consecutive samples\n", .{total});
-    try d.logClose();
+    try log.close();
 }
 fn motion(d: *w.Device) !void {
     errdefer {
@@ -108,7 +100,7 @@ fn run(dir: [:0]const u8) !void {
     var buf: [w.c.WMX3C_ERROR_CAPACITY]u8 = undefined;
     std.debug.print("ABI {d}, timeout: {s}\n", .{ w.abiVersion(), try w.errorMessage(w.c.WMX3C_WAIT_TIMEOUT, &buf) });
     var d = try w.Device.open(dir, .{});
-    errdefer d.close() catch {};
+    errdefer d.deinit();
     if ((try d.getStatus(&.{}, &.{})).engine_state == w.c.WMX3C_ENGINE_COMMUNICATING) return error.AlreadyCommunicating;
     {
         errdefer d.stopCommunication(5000) catch {};

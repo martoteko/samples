@@ -1,5 +1,6 @@
 """Thread-bound Python interface to WMX3 C ABI v1. Timeouts use milliseconds."""
 
+from collections.abc import Iterator
 import ctypes as ct
 import os
 from pathlib import Path
@@ -168,6 +169,10 @@ class LogBatch(NamedTuple):
     overflow: bool
 
 
+class LogOverflowError(RuntimeError):
+    """At least one sample was lost while draining the log."""
+
+
 class Device:
     """Use with Device(path) as dev on a single thread. Simulation by default."""
 
@@ -178,6 +183,7 @@ class Device:
             raise ValueError("embedded NUL in SDK path")
         flags = _flag(allow_hardware) | (_flag(keep_engine) << 1)
         self._owner = threading.current_thread()
+        self._log_token = None
         self._handle = ct.c_void_p()
         _check(_lib.wmx3c_open(path, flags, _uint(timeout_ms), ct.byref(self._handle)))
 
@@ -199,6 +205,7 @@ class Device:
         if self._handle.value:
             handle = self._device().value
             self._handle.value = None
+            self._log_token = None
             _check(_lib.wmx3c_close(handle))
 
     def start_communication(self, timeout_ms=5000):
@@ -206,6 +213,7 @@ class Device:
 
     def stop_communication(self, timeout_ms=5000):
         _check(_lib.wmx3c_stop_communication(self._device(), _uint(timeout_ms)))
+        self._log_token = None
 
     def get_status(self, axes=()) -> tuple[Status, list[AxisStatus]]:
         """Return engine status and axis snapshots in request order."""
@@ -237,6 +245,16 @@ class Device:
     def wait(self, axis, timeout_ms=5000):
         """Wait for Idle. A WAIT_TIMEOUT error leaves motion active."""
         _check(_lib.wmx3c_wait(self._device(), _uint(axis), _uint(timeout_ms)))
+
+    def wait_for_idle(self, axis: int, timeout_ms: int = 5000) -> bool:
+        """Return False only on a native wait timeout. Motion continues."""
+        try:
+            self.wait(axis, timeout_ms)
+        except WmxError as exc:
+            if exc.code != WAIT_TIMEOUT:
+                raise
+            return False
+        return True
 
     def clear_axis_alarm(self, axis):
         _check(_lib.wmx3c_clear_axis_alarm(self._device(), _uint(axis)))
@@ -282,8 +300,14 @@ class Device:
     def write_output_byte(self, address, value: int):
         _check(_lib.wmx3c_write_output_byte(self._device(), _uint(address), _uint(value, 255)))
 
+    def recording(self, channel: int, axis: int) -> "Recording":
+        """Start logging on entering a with block, close it on exit."""
+        return Recording(self, channel, axis)
+
     def log_start(self, channel, axis):
+        token = object()
         _check(_lib.wmx3c_log_start(self._device(), _uint(channel), _uint(axis)))
+        self._log_token = token
 
     def log_read(self, capacity=100) -> LogBatch:
         capacity = min(_uint(capacity), 100)
@@ -299,3 +323,52 @@ class Device:
 
     def log_close(self):
         _check(_lib.wmx3c_log_close(self._device()))
+        self._log_token = None
+
+
+class Recording:
+    """A scoped log. Closing the log never stops the axis."""
+
+    def __init__(self, device: Device, channel: int, axis: int):
+        self._dev = device
+        self._channel = channel
+        self._axis = axis
+        self._token = None
+
+    def __enter__(self) -> "Recording":
+        if self._token is not None:
+            raise RuntimeError("recording already used")
+        self._dev.log_start(self._channel, self._axis)
+        self._token = self._dev._log_token
+        return self
+
+    def __exit__(self, exc_type, exc, traceback) -> None:
+        self.close()
+
+    def _active(self) -> Device:
+        self._dev._device()
+        if self._token is None or self._token is not self._dev._log_token:
+            raise RuntimeError("recording is not active")
+        return self._dev
+
+    def close(self) -> None:
+        # A delayed exit must never release a newer recording.
+        if self._token is not None and self._token is self._dev._log_token:
+            self._dev.log_close()
+
+    def stop(self) -> None:
+        """Stop collecting. Buffered samples remain available."""
+        self._active().log_stop()
+
+    def read(self, capacity: int = 100) -> LogBatch:
+        return self._active().log_read(capacity)
+
+    def batches(self, capacity: int = 100) -> Iterator[list[LogSample]]:
+        """Yield available batches through the first empty read."""
+        while True:
+            samples, overflow = self.read(capacity)
+            if overflow:
+                raise LogOverflowError("log overflow")
+            if not samples:
+                return
+            yield samples
