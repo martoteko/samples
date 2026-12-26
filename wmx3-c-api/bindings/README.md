@@ -7,7 +7,7 @@
 | [rust/](rust/README.md) | 実装済み | Cargo、extern "C" |
 | [lua/](lua/README.md) | 実装済み | Lua 5.4 C モジュール |
 | dotnet/ | 構想 | C# の P/Invoke |
-| python/ | 構想 | ctypes |
+| [python/](python/README.md) | 実装済み | Python 3.10+、ctypes |
 
 ## 言語を追加するとき
 
