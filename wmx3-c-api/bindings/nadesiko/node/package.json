@@ -1,0 +1,14 @@
+{
+    "name": "wmx3c-nadesiko",
+    "private": true,
+    "engines": {
+        "node": ">=22"
+    },
+    "dependencies": {
+        "koffi": "3.5.1",
+        "nadesiko3": "3.8.13"
+    },
+    "scripts": {
+        "test": "node --test"
+    }
+}
