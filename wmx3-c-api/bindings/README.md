@@ -19,7 +19,7 @@
 | 言語 | 現在の設計 | 次に検討する点 |
 | --- | --- | --- |
 | [Rust](rust/src/lib.rs) | `Drop`、所有権を消費する `close`、`!Send` と `!Sync`、ログの RAII ガードと型状態 | 軸の動作と停止を伴う異常系のテストを増やす |
-| [Lua](lua/wmx3c_lua.c) | userdata、`__close` と `__gc`、失敗時に nil・説明・番号を返す | 暗黙終了で戻り値が捨てられるため、終了エラーを検査する例を充実させる |
+| [Lua](lua/wmx3c_lua.c) | userdata、`<close>`、ログのイテレータ、複数戻り値を保つ `wmx.check` | 埋め込み先での OS スレッド制約の検査を検討する |
 | [Python](python/wmx3c.py) | `with`、例外、所有スレッド検査 | 本体と終了処理が両方失敗したときの例外をテストする |
 | [Zig](zig/wmx3c.zig) | `@cImport`、エラー集合、呼び出し元のスライス | コピーされたハンドルの二重終了を防ぐ設計を検討する |
 | [Go](go/wmx3c.go) | OS スレッドに固定した goroutine、数値を保持する error | 長時間の Wait が Stop を待たせるため、短い待機と context を組み合わせる |

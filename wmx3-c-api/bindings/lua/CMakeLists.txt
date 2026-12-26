@@ -16,3 +16,12 @@ if(BUILD_TESTING)
         "$<TARGET_FILE:wmx3c_lua>" "${PROJECT_SOURCE_DIR}/include/wmx3c.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/examples/all_apis.lua")
 endif()
+
+if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_library(lua_close_mock MODULE tests/close_mock.c)
+    target_include_directories(lua_close_mock PRIVATE "${PROJECT_SOURCE_DIR}/include")
+    add_test(NAME lua_close_errors COMMAND "${CMAKE_COMMAND}" -E env
+        "LD_PRELOAD=$<TARGET_FILE:lua_close_mock>"
+        "${LUA_EXECUTABLE}" -W "${CMAKE_CURRENT_SOURCE_DIR}/tests/close_errors.lua"
+        "$<TARGET_FILE:wmx3c_lua>")
+endif()

@@ -11,6 +11,13 @@
 #include <string.h>
 
 #define DEVICE "wmx3c.device"
+#define RECORDING "wmx3c.recording"
+
+typedef struct {
+    wmx3c_device *handle;
+    /* Non-owning identity. The recording keeps this userdata alive via uservalue 1. */
+    void *recording;
+} Device;
 _Static_assert(sizeof(lua_Integer) >= 8, "Lua needs 64-bit integers for cycle counters");
 _Static_assert(sizeof(lua_Number) == sizeof(double), "Lua needs double precision");
 
@@ -44,14 +51,22 @@ static int result(lua_State *L, int32_t code)
     return 1;
 }
 
-static wmx3c_device **slot(lua_State *L)
+/* Unlike assert(), a valid false bit passes through. Preserve all results. */
+static int check(lua_State *L)
+{
+    if (lua_isnoneornil(L, 1))
+        return luaL_error(L, "%s (%I)", luaL_checkstring(L, 2), luaL_checkinteger(L, 3));
+    return lua_gettop(L);
+}
+
+static Device *slot(lua_State *L)
 {
     return luaL_checkudata(L, 1, DEVICE);
 }
 
 static wmx3c_device *device(lua_State *L)
 {
-    wmx3c_device *dev = *slot(L);
+    wmx3c_device *dev = slot(L)->handle;
     luaL_argcheck(L, dev != NULL, 1, "closed device");
     return dev;
 }
@@ -80,18 +95,19 @@ static int open_device(lua_State *L)
     luaL_argcheck(L, strlen(path) == length, 1, "embedded NUL");
     uint32_t timeout = number(L, 2);
     uint32_t flags = lua_isnoneornil(L, 3) ? 0 : number(L, 3);
-    wmx3c_device **out = lua_newuserdatauv(L, sizeof *out, 0);
-    *out = NULL;
+    Device *out = lua_newuserdatauv(L, sizeof *out, 0);
+    *out = (Device){0};
     luaL_setmetatable(L, DEVICE);
-    int rc = wmx3c_open(path, flags, timeout, out);
+    int rc = wmx3c_open(path, flags, timeout, &out->handle);
     return rc ? failure(L, rc) : 1;
 }
 
 static int close_device(lua_State *L)
 {
-    wmx3c_device **handle = slot(L);
-    wmx3c_device *dev = *handle;
-    *handle = NULL;
+    Device *owner = slot(L);
+    wmx3c_device *dev = owner->handle;
+    owner->handle = NULL;
+    owner->recording = NULL;
     return result(L, dev ? wmx3c_close(dev) : WMX3C_OK);
 }
 
@@ -172,12 +188,17 @@ static int get_axis_status(lua_State *L)
     return 1;
 }
 
-static int log_read(lua_State *L)
+static wmx3c_device *unguarded_log(lua_State *L)
+{
+    luaL_argcheck(L, !slot(L)->recording, 1, "use the active recording");
+    return device(L);
+}
+
+static int read_batch(lua_State *L, wmx3c_device *dev, uint32_t capacity)
 {
     wmx3c_log_sample samples[100];
     uint32_t count, overflow;
-    uint32_t capacity = lua_isnoneornil(L, 2) ? 100 : number(L, 2);
-    int rc = wmx3c_log_read(device(L), samples, capacity > 100 ? 100 : capacity, &count, &overflow);
+    int rc = wmx3c_log_read(dev, samples, capacity > 100 ? 100 : capacity, &count, &overflow);
     if (rc) return failure(L, rc);
     lua_createtable(L, (int)count, 0);
     for (uint32_t i = 0; i < count; ++i) {
@@ -194,6 +215,12 @@ static int log_read(lua_State *L)
     }
     lua_pushboolean(L, overflow);
     return 2;
+}
+
+static int log_read(lua_State *L)
+{
+    uint32_t capacity = lua_isnoneornil(L, 2) ? 100 : number(L, 2);
+    return read_batch(L, unguarded_log(L), capacity);
 }
 
 static double field(lua_State *L, int index, const char *name)
@@ -223,7 +250,9 @@ static int l_start_communication(lua_State *L)
 
 static int l_stop_communication(lua_State *L)
 {
-    return result(L, wmx3c_stop_communication(device(L), number(L, 2)));
+    int rc = wmx3c_stop_communication(device(L), number(L, 2));
+    if (!rc) slot(L)->recording = NULL; /* The ABI closes the log first. */
+    return result(L, rc);
 }
 
 static int l_set_servo(lua_State *L)
@@ -284,6 +313,14 @@ static int l_wait(lua_State *L)
     return result(L, wmx3c_wait(device(L), number(L, 2), number(L, 3)));
 }
 
+static int wait_for_idle(lua_State *L)
+{
+    int rc = wmx3c_wait(device(L), number(L, 2), number(L, 3));
+    if (rc && rc != WMX3C_WAIT_TIMEOUT) return failure(L, rc);
+    lua_pushboolean(L, rc == WMX3C_OK);
+    return 1;
+}
+
 static int l_read_input_bit(lua_State *L)
 {
     uint8_t value;
@@ -334,18 +371,115 @@ static int l_write_output_byte(lua_State *L)
 
 static int l_log_start(lua_State *L)
 {
-    return result(L, wmx3c_log_start(device(L), number(L, 2), number(L, 3)));
+    return result(L, wmx3c_log_start(unguarded_log(L), number(L, 2), number(L, 3)));
 }
 
 static int l_log_stop(lua_State *L)
 {
-    return result(L, wmx3c_log_stop(device(L)));
+    return result(L, wmx3c_log_stop(unguarded_log(L)));
 }
 
 static int l_log_close(lua_State *L)
 {
-    return result(L, wmx3c_log_close(device(L)));
+    return result(L, wmx3c_log_close(unguarded_log(L)));
 }
+
+static int record(lua_State *L)
+{
+    Device *owner = slot(L);
+    uint32_t channel = number(L, 2), axis = number(L, 3);
+    /* Allocate before acquiring the channel so allocation failure cannot leak it. */
+    void *guard = lua_newuserdatauv(L, 1, 1);
+    luaL_setmetatable(L, RECORDING);
+    lua_pushvalue(L, 1);
+    lua_setiuservalue(L, -2, 1);
+    int rc = wmx3c_log_start(device(L), channel, axis);
+    if (rc) return failure(L, rc);
+    owner->recording = guard;
+    return 1;
+}
+
+/* A stale guard must never operate on a later log on the same device. */
+static Device *recording_owner(lua_State *L, int index)
+{
+    void *guard = luaL_checkudata(L, index, RECORDING);
+    lua_getiuservalue(L, index, 1);
+    Device *owner = luaL_testudata(L, -1, DEVICE);
+    lua_pop(L, 1);
+    return owner && owner->recording == guard ? owner : NULL;
+}
+
+static wmx3c_device *active_log(lua_State *L, int index)
+{
+    Device *owner = recording_owner(L, index);
+    if (!owner) luaL_error(L, "closed recording");
+    return owner->handle;
+}
+
+static int stop_recording(lua_State *L)
+{
+    return result(L, wmx3c_log_stop(active_log(L, 1)));
+}
+
+static int close_recording(lua_State *L)
+{
+    Device *owner = recording_owner(L, 1);
+    if (!owner) return result(L, WMX3C_OK);
+    owner->recording = NULL;
+    lua_pushnil(L);
+    lua_setiuservalue(L, 1, 1);
+    return result(L, wmx3c_log_close(owner->handle));
+}
+
+/* __close cannot return errors. Keep the original exception during unwinding. */
+static int scope_close(lua_State *L)
+{
+    int unwinding = !lua_isnoneornil(L, 2);
+    int n = luaL_testudata(L, 1, DEVICE) ? close_device(L) : close_recording(L);
+    if (n == 3) {
+        if (!unwinding)
+            return luaL_error(L, "%s (%I)", lua_tostring(L, -2), lua_tointeger(L, -1));
+        lua_warning(L, lua_tostring(L, -2), 0);
+    }
+    return 0;
+}
+
+static int read_recording(lua_State *L)
+{
+    uint32_t capacity = lua_isnoneornil(L, 2) ? 100 : number(L, 2);
+    return read_batch(L, active_log(L, 1), capacity);
+}
+
+/* An empty batch ends this drain, not necessarily the recording. */
+static int next_batch(lua_State *L)
+{
+    wmx3c_device *dev = active_log(L, lua_upvalueindex(1));
+    uint32_t capacity = (uint32_t)lua_tointeger(L, lua_upvalueindex(2));
+    if (read_batch(L, dev, capacity) == 3)
+        return luaL_error(L, "%s (%I)", lua_tostring(L, -2), lua_tointeger(L, -1));
+    if (lua_toboolean(L, -1)) return luaL_error(L, "log overflow");
+    lua_pop(L, 1);
+    return lua_rawlen(L, -1) ? 1 : 0;
+}
+
+static int batches(lua_State *L)
+{
+    active_log(L, 1);
+    uint32_t capacity = lua_isnoneornil(L, 2) ? 100 : number(L, 2);
+    luaL_argcheck(L, capacity > 0, 2, "expected positive capacity");
+    lua_pushvalue(L, 1);
+    lua_pushinteger(L, capacity);
+    lua_pushcclosure(L, next_batch, 2);
+    return 1;
+}
+
+static const luaL_Reg recording_methods[] = {
+    {"read", read_recording},
+    {"batches", batches},
+    {"stop", stop_recording},
+    {"close", close_recording},
+    {NULL, NULL}
+};
 
 static int sleep_ms(lua_State *L)
 {
@@ -377,6 +511,8 @@ static const luaL_Reg methods[] = {
     {"resume", l_resume},
     {"stop", l_stop},
     {"wait", l_wait},
+    {"wait_for_idle", wait_for_idle},
+    {"record", record},
     {"read_input_bit", l_read_input_bit},
     {"read_output_bit", l_read_output_bit},
     {"write_output_bit", l_write_output_bit},
@@ -394,6 +530,7 @@ static const luaL_Reg module[] = {
     {"abi_version", abi_version},
     {"error_message", error_message},
     {"open", open_device},
+    {"check", check},
     {"sleep_ms", sleep_ms},
     {NULL, NULL}
 };
@@ -409,11 +546,22 @@ int luaopen_wmx3c_lua(lua_State *L)
     luaL_newmetatable(L, DEVICE);
     luaL_newlib(L, methods);
     lua_setfield(L, -2, "__index");
-    lua_pushcfunction(L, close_device);
+    lua_pushcfunction(L, scope_close);
     lua_setfield(L, -2, "__close");
     lua_pushcfunction(L, close_device);
     lua_setfield(L, -2, "__gc");
     lua_pushliteral(L, DEVICE);
+    lua_setfield(L, -2, "__metatable");
+    lua_pop(L, 1);
+
+    luaL_newmetatable(L, RECORDING);
+    luaL_newlib(L, recording_methods);
+    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, scope_close);
+    lua_setfield(L, -2, "__close");
+    lua_pushcfunction(L, close_recording);
+    lua_setfield(L, -2, "__gc");
+    lua_pushliteral(L, RECORDING);
     lua_setfield(L, -2, "__metatable");
     lua_pop(L, 1);
 
