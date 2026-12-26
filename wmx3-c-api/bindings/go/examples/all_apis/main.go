@@ -2,12 +2,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	w "github.com/martoteko/samples/wmx3-c-api/bindings/go"
 	"math"
 	"os"
 	"time"
+
+	w "github.com/martoteko/samples/wmx3-c-api/bindings/go"
 )
 
 const axis = 1
@@ -25,10 +27,12 @@ func until(d *w.Device, label string, ready func(w.AxisStatus) bool) (w.AxisStat
 	}
 	return w.AxisStatus{}, fmt.Errorf("timeout waiting for %s", label)
 }
+
 func position(d *w.Device, p float64) error {
 	_, err := until(d, "position", func(s w.AxisStatus) bool { return s.OpState == w.AxisIdle && math.Abs(s.CommandPosition-p) < 1e-6 })
 	return err
 }
+
 func digitalIO(d *w.Device) (err error) {
 	b, err := d.ReadInputByte(0)
 	if err != nil {
@@ -68,52 +72,32 @@ func digitalIO(d *w.Device) (err error) {
 	}
 	return errors.New("output mismatch")
 }
+
 func recordMove(d *w.Device, start float64) (err error) {
-	if err = d.LogStart(0, axis); err != nil {
+	log, err := d.Record(0, axis)
+	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, d.LogClose()) }()
+	defer func() { err = errors.Join(err, log.Close()) }()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	if err = d.MoveRelative(axis, 200, profile); err != nil {
 		return err
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	buf := make([]w.LogSample, 100)
 	var previous int64
 	total := 0
-	for stopped := false; !stopped; {
-		// Short timeouts leave motion active. Drain the log before waiting again.
-		switch e := d.Wait(axis, 20); e {
-		case nil:
-			if err = d.LogStop(); err != nil {
-				return err
+	err = log.WaitAndDrain(ctx, make([]w.LogSample, 100), func(samples []w.LogSample) error {
+		for _, s := range samples {
+			if total != 0 && s.Cycle != previous+1 {
+				return errors.New("missing log cycle")
 			}
-			stopped = true
-		case w.WaitTimeout:
-		default:
-			return e
+			previous = s.Cycle
+			total++
 		}
-		for {
-			if time.Now().After(deadline) {
-				return errors.New("log timeout")
-			}
-			n, overflow, e := d.LogRead(buf)
-			if e != nil {
-				return e
-			}
-			if overflow {
-				return errors.New("log overflow")
-			}
-			if n == 0 {
-				break
-			}
-			for _, s := range buf[:n] {
-				if total != 0 && s.Cycle != previous+1 {
-					return errors.New("missing log cycle")
-				}
-				previous = s.Cycle
-				total++
-			}
-		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	if total == 0 {
 		return errors.New("empty log")
@@ -121,6 +105,7 @@ func recordMove(d *w.Device, start float64) (err error) {
 	fmt.Printf("%d consecutive samples\n", total)
 	return position(d, start+200)
 }
+
 func motion(d *w.Device) (err error) {
 	defer func() {
 		if err != nil {
@@ -143,7 +128,9 @@ func motion(d *w.Device) (err error) {
 	if err = d.Home(axis); err != nil {
 		return err
 	}
-	if err = d.Wait(axis, timeout); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err = d.WaitContext(ctx, axis); err != nil {
 		return err
 	}
 	home, err := until(d, "home", func(s w.AxisStatus) bool { return s.HomeDone && s.HomeError == 0 && s.OpState == w.AxisIdle })
@@ -185,6 +172,7 @@ func motion(d *w.Device) (err error) {
 	}
 	return position(d, home.CommandPosition)
 }
+
 func run(dir string) (err error) {
 	msg, err := w.ErrorMessage(int32(w.WaitTimeout))
 	if err != nil {
@@ -219,6 +207,7 @@ func run(dir string) (err error) {
 	}
 	return motion(d)
 }
+
 func main() {
 	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, "usage: all_apis SDK_DIR")

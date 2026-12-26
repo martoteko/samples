@@ -10,6 +10,7 @@ package wmx3c
 */
 import "C"
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -22,6 +23,7 @@ import (
 type Error int32
 
 const (
+	InvalidState        Error = C.WMX3C_ERR_STATE
 	WaitTimeout         Error = C.WMX3C_WAIT_TIMEOUT
 	InvalidArgument     Error = C.WMX3C_ERR_ARGUMENT
 	EngineCommunicating       = C.WMX3C_ENGINE_COMMUNICATING
@@ -63,12 +65,14 @@ type Options struct {
 
 type operation func(*C.wmx3c_device) C.int32_t
 type request struct {
+	ctx    context.Context
 	run    operation // nil consumes the handle
 	result chan error
 }
 type Device struct {
 	calls chan request
 	done  chan struct{}
+	logs  *logState // Shared by Device copies. Only the locked worker accesses its fields.
 }
 
 // Open defaults to Simulation. Always call Close, even on error paths after Open succeeds.
@@ -91,7 +95,7 @@ func Open(dir string, opts Options) (*Device, error) {
 	}
 	path := C.CString(dir)
 	defer C.free(unsafe.Pointer(path))
-	d := &Device{make(chan request), make(chan struct{})}
+	d := &Device{calls: make(chan request), done: make(chan struct{}), logs: new(logState)}
 	ready := make(chan error)
 	go func() {
 		runtime.LockOSThread()
@@ -104,6 +108,10 @@ func Open(dir string, opts Options) (*Device, error) {
 			return
 		}
 		for req := range d.calls {
+			if err := req.ctx.Err(); err != nil {
+				req.result <- err
+				continue
+			}
 			if req.run == nil {
 				req.result <- check(C.wmx3c_close(h))
 				return
@@ -118,11 +126,22 @@ func Open(dir string, opts Options) (*Device, error) {
 }
 
 func (d *Device) call(op operation) error {
+	return d.callContext(context.Background(), op)
+}
+
+// Cancellation can withdraw a queued request. Once accepted, wait for the
+// worker to finish using the caller's storage before returning.
+func (d *Device) callContext(ctx context.Context, op operation) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if d == nil || d.calls == nil {
 		return ErrClosed
 	}
-	r := request{op, make(chan error)}
+	r := request{ctx: ctx, run: op, result: make(chan error)}
 	select {
+	case <-ctx.Done():
+		return ctx.Err()
 	case d.calls <- r:
 		return <-r.result
 	case <-d.done:
@@ -230,7 +249,13 @@ func (d *Device) StartCommunication(timeoutMS uint32) error {
 }
 
 func (d *Device) StopCommunication(timeoutMS uint32) error {
-	return d.call(func(h *C.wmx3c_device) C.int32_t { return C.wmx3c_stop_communication(h, C.uint32_t(timeoutMS)) })
+	return d.call(func(h *C.wmx3c_device) C.int32_t {
+		rc := C.wmx3c_stop_communication(h, C.uint32_t(timeoutMS))
+		if rc == 0 {
+			d.logs.current = nil
+		}
+		return rc
+	})
 }
 
 func (d *Device) SetServo(axis uint32, on bool, timeoutMS uint32) error {
@@ -279,8 +304,10 @@ func (d *Device) Stop(axis uint32) error {
 	return d.call(func(h *C.wmx3c_device) C.int32_t { return C.wmx3c_stop(h, C.uint32_t(axis)) })
 }
 
+// Wait blocks the device worker for one native wait. Use WaitContext to
+// allow other operations between short waits.
 func (d *Device) Wait(axis uint32, timeoutMS uint32) error {
-	return d.call(func(h *C.wmx3c_device) C.int32_t { return C.wmx3c_wait(h, C.uint32_t(axis), C.uint32_t(timeoutMS)) })
+	return d.waitSlice(context.Background(), axis, timeoutMS)
 }
 
 func (d *Device) ReadInputBit(address uint32, bit uint32) (bool, error) {
@@ -324,15 +351,51 @@ func (d *Device) WriteOutputByte(address uint32, value byte) error {
 }
 
 func (d *Device) LogStart(channel uint32, axis uint32) error {
-	return d.call(func(h *C.wmx3c_device) C.int32_t { return C.wmx3c_log_start(h, C.uint32_t(channel), C.uint32_t(axis)) })
+	return d.logStart(channel, axis, nil)
+}
+
+func (d *Device) logStart(channel, axis uint32, owner *recordingID) error {
+	return d.call(func(h *C.wmx3c_device) C.int32_t {
+		rc := C.wmx3c_log_start(h, C.uint32_t(channel), C.uint32_t(axis))
+		if rc == 0 {
+			d.logs.current = owner
+		}
+		return rc
+	})
 }
 
 func (d *Device) LogStop() error {
-	return d.call(func(h *C.wmx3c_device) C.int32_t { return C.wmx3c_log_stop(h) })
+	return d.logStop(context.Background(), nil)
+}
+
+func (d *Device) logStop(ctx context.Context, owner *recordingID) error {
+	return d.callContext(ctx, func(h *C.wmx3c_device) C.int32_t {
+		if d.logs.current != owner {
+			return C.WMX3C_ERR_STATE
+		}
+		return C.wmx3c_log_stop(h)
+	})
 }
 
 func (d *Device) LogClose() error {
-	return d.call(func(h *C.wmx3c_device) C.int32_t { return C.wmx3c_log_close(h) })
+	return d.logClose(nil)
+}
+
+func (d *Device) logClose(owner *recordingID) error {
+	return d.call(func(h *C.wmx3c_device) C.int32_t {
+		if d.logs.current != owner {
+			// A deferred Close must not release a newer recording.
+			if owner != nil {
+				return 0
+			}
+			return C.WMX3C_ERR_STATE
+		}
+		rc := C.wmx3c_log_close(h)
+		if rc == 0 {
+			d.logs.current = nil
+		}
+		return rc
+	})
 }
 
 // GetStatus returns a single snapshot with axes in the requested order.
@@ -376,12 +439,19 @@ func (d *Device) GetAxisStatus(axis uint32) (AxisStatus, error) {
 
 // LogRead fills dst and returns the number of valid samples and the overflow flag.
 func (d *Device) LogRead(dst []LogSample) (int, bool, error) {
+	return d.logRead(context.Background(), nil, dst)
+}
+
+func (d *Device) logRead(ctx context.Context, owner *recordingID, dst []LogSample) (int, bool, error) {
 	if len(dst) == 0 || len(dst) > math.MaxUint32 {
 		return 0, false, InvalidArgument
 	}
 	raw := make([]C.wmx3c_log_sample, len(dst))
 	var count, overflow C.uint32_t
-	err := d.call(func(h *C.wmx3c_device) C.int32_t {
+	err := d.callContext(ctx, func(h *C.wmx3c_device) C.int32_t {
+		if d.logs.current != owner {
+			return C.WMX3C_ERR_STATE
+		}
 		return C.wmx3c_log_read(h, &raw[0], C.uint32_t(len(raw)), &count, &overflow)
 	})
 	if err != nil {
@@ -391,4 +461,10 @@ func (d *Device) LogRead(dst []LogSample) (int, bool, error) {
 		dst[i] = fromLogSample(v)
 	}
 	return int(count), overflow != 0, nil
+}
+
+func (d *Device) waitSlice(ctx context.Context, axis, ms uint32) error {
+	return d.callContext(ctx, func(h *C.wmx3c_device) C.int32_t {
+		return C.wmx3c_wait(h, C.uint32_t(axis), C.uint32_t(ms))
+	})
 }
