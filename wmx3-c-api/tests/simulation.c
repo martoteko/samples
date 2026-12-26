@@ -150,6 +150,15 @@ int main(int argc, char **argv)
     moving = 0;
     CALL(wmx3c_get_axis_status(device, axis, &states[0]));
     CHECK(fabs(states[0].command_position - start) < 1e-6);
+
+    CALL(wmx3c_log_start(device, 0, axis));
+    CALL(wmx3c_stop_communication(device, timeout));
+    communication = 0;
+    CHECK(wmx3c_log_read(device, samples, 7, &count, &overflow) == WMX3C_ERR_STATE);
+    communication = 1;
+    CALL(wmx3c_start_communication(device, timeout));
+    CALL(wmx3c_log_start(device, 0, axis));
+    CALL(wmx3c_log_close(device));
     result = 0;
 
 cleanup:

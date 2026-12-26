@@ -86,7 +86,10 @@ public:
 
     int stop() {
         if (state_ != State::recording) return WMX3C_ERR_STATE;
-        const int result = log_.StopMemoryLog(channel_);
+        // The stop command can still see the previous cycle's state just
+        // after start, even when GetMemoryLogStatus reports Running.
+        const int result = retry_log_change(wmx3Api::LogErrorCode::CurrentlyNotCollectingLogData,
+                                            [&] { return log_.StopMemoryLog(channel_); });
         if (result) return result;
         state_ = State::stopped;
         return confirm_change();
@@ -95,15 +98,31 @@ public:
     int close() {
         if (state_ == State::closed) return WMX3C_OK;
         const int stopped = state_ == State::recording ? stop() : WMX3C_OK;
-        const int closed = log_.CloseMemoryLogBuffer(channel_);
+        // The channel can still be busy after the status reports Idle.
+        const int closed = retry_log_change(wmx3Api::LogErrorCode::CurrentlyCollectingLogData,
+                                            [&] { return log_.CloseMemoryLogBuffer(channel_); });
         if (!closed) {
             state_ = State::closed;
             batch_.reset();
+            return WMX3C_OK;
         }
         return stopped ? stopped : closed;
     }
 
 private:
+    template<class F>
+    static int retry_log_change(int transient, F change) {
+        using namespace std::chrono;
+        const auto deadline = steady_clock::now() + milliseconds(100);
+        for (;;) {
+            const int result = change();
+            if ((result != transient &&
+                 result != wmx3Api::ErrorCode::PrevSettingsBeingApplied) ||
+                steady_clock::now() >= deadline) return result;
+            std::this_thread::sleep_for(milliseconds(1));
+        }
+    }
+
     // Start/Stop are applied at a cycle boundary. Query until the change
     // is visible before permitting an immediate stop, final read or close.
     int confirm_change() {

@@ -105,6 +105,8 @@ WMX3C_API int32_t WMX3C_CALL wmx3c_close(wmx3c_device *device);
 
 WMX3C_API int32_t WMX3C_CALL wmx3c_start_communication(
     wmx3c_device *device, uint32_t timeout_ms);
+/* Closes this handle's log first, discarding unread samples. If log cleanup
+   fails, returns its error before issuing the engine-wide stop request. */
 WMX3C_API int32_t WMX3C_CALL wmx3c_stop_communication(
     wmx3c_device *device, uint32_t timeout_ms);
 

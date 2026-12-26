@@ -109,7 +109,26 @@ int32_t rc = wmx3c_get_status(dev, &engine, axes, 2, state);
 1. 通信開始後に `wmx3c_log_start(dev, channel, axis)` を呼びます。チャンネルは 0～15 です。
 2. `wmx3c_log_read(dev, samples, capacity, &count, &overflow)` を定期的に呼びます。`capacity` は要素数で 1 以上です。1 回で最大 100 件を返し、小さい配列に入りきらなかったデータは次回に持ち越します。記録中の `count == 0` は現在読み出せるデータがないことを表します。
 3. `overflow != 0` はエンジン内のバッファでデータが上書きされたことを示します。連続性が必要な場合は `cycle` の欠落も確認します。
-4. `wmx3c_log_stop` 後に `count == 0` まで読み、`wmx3c_log_close` で解放します。開始・停止時は設定反映待ちのエラー 1557 に対して最長 100 ms 状態を再確認します。記録中に直接 `log_close` すると記録を停止し未読分を破棄します。
+4. `wmx3c_log_stop` 後に `count == 0` まで読み、`wmx3c_log_close` で解放します。SDK の状態が通信周期の境目で追いつかない場合に備え、停止時の 69642、解放時の 69641、設定反映待ちの 1557 に対して、該当する SDK 呼び出しを 100 ms を上限に再試行します。記録中に直接 `log_close` すると記録を停止し未読分を破棄します。
+
+WMX3 3.7 の既定のバッファで保持できるデータは約 1,000 周期分です。周期が 1 ms なら約 1 秒で埋まるため、たとえば 20 ms ごとに読み出し、溜まったデータを複数回の呼び出しで処理します。同じスレッドで移動完了を待つ場合は、短い `wait` の合間にログを読みます。次の例は、移動指令が受理されてから実行します。`consume_samples` は呼び出し側の記録処理です。
+
+```c
+wmx3c_log_sample samples[100];
+uint32_t count, overflow;
+int32_t wait_rc, read_rc;
+do {
+    wait_rc = wmx3c_wait(dev, axis, 20);
+    do {
+        read_rc = wmx3c_log_read(dev, samples, 100, &count, &overflow);
+        if (read_rc != WMX3C_OK) break;
+        consume_samples(samples, count, overflow);
+    } while (count == 100);
+} while (wait_rc == WMX3C_WAIT_TIMEOUT && read_rc == WMX3C_OK);
+/* wait_rc と read_rc を確認し、成功時はログを停止して残りを読み切る。 */
+```
+
+`wmx3c_stop_communication` は同じハンドルのログを先に閉じ、解放に失敗した場合はそのエラーを返します。ログを残す場合は通信停止の前に読み切ってください。別のハンドルやエンジン側から先に通信が停止すると、SDK がログの解放を拒否し、チャンネルが占有されたままになる場合があります。通信停止前に、各ハンドルの所有スレッドでログを閉じてください。
 
 ## 他言語からの呼び出し規約
 

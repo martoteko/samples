@@ -178,7 +178,11 @@ int32_t WMX3C_CALL wmx3c_start_communication(wmx3c_device* device, uint32_t time
 
 int32_t WMX3C_CALL wmx3c_stop_communication(wmx3c_device* device, uint32_t timeout_ms) {
     if (!device || !valid_timeout(timeout_ms)) return WMX3C_ERR_ARGUMENT;
-    return guarded([&] { return device->api.StopCommunication(timeout_ms); });
+    return guarded([&] {
+        const int result = device->log.close();
+        if (result) return result;
+        return device->api.StopCommunication(timeout_ms);
+    });
 }
 
 int32_t WMX3C_CALL wmx3c_get_status(wmx3c_device* device, wmx3c_status* out_status,
