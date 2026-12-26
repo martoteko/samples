@@ -8,7 +8,7 @@ It is for x86_64 Linux and Simulation only: the ways to end use POSIX signals. T
 sudo ../wmx3-single-axis/setup-linux.sh
 ./build.sh
 ./build/app_crash /opt/wmx3 logs no-event-kill:1 close-event-kill:1 timeout-event-kill:1 timeout-event-hang:1
-/opt/rerun-venv/bin/python to_rrd.py logs 1 app-crash.rrd
+/opt/rerun-venv/bin/python to_rrd.py app-crash logs 1 app-crash.rrd
 ```
 
 `:1` is the run number added to the file name. The program never overwrites a CSV.
@@ -22,6 +22,21 @@ sudo ../wmx3-single-axis/setup-linux.sh
 | `timeout-event-kill-2000` | `DeviceTimeoutEvent` | `SIGKILL` | 2000 ms |
 | `timeout-event-freeze` | `DeviceTimeoutEvent` | `SIGSTOP` (every thread stops) | 1000 ms |
 | `timeout-event-hang` | `DeviceTimeoutEvent` | the main thread waits forever | 1000 ms |
+
+The next modes stop the axis from code instead of an engine event. Each uses a limit of 100 ms of silence.
+
+| Mode | Code that stops the axis | How the application ends |
+| --- | --- | --- |
+| `uncaught-throw` | none | an uncaught C++ exception |
+| `catch-throw` | a `catch` around the main loop | a C++ exception |
+| `thread-hang` | a thread of the application watches the main loop | the main thread waits forever |
+| `process-kill` | another process reads a heartbeat from a pipe | `SIGKILL` |
+| `process-hang` | the same process | the main thread waits forever |
+
+```bash
+./build/app_crash /opt/wmx3 logs catch-throw:1 process-kill:1 thread-hang:1 process-hang:1
+/opt/rerun-venv/bin/python to_rrd.py app-crash-stop logs 1 app-crash-stop.rrd
+```
 
 The `event` column marks the cycle that the application read just before it ended. `silent_ms` is the watchdog count of the application's device, sampled every few milliseconds: the time since the engine last heard from it.
 

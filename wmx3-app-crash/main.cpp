@@ -6,6 +6,7 @@
 #include <EventApi.h>
 #include <LogApi.h>
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -21,6 +22,8 @@
 #include <thread>
 #include <vector>
 
+#include <fcntl.h>
+#include <poll.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -33,8 +36,9 @@ constexpr double target = 2000, end_position = 500;
 
 struct Mode {
     std::string event;   // Engine event that stops the axis: none, close or timeout.
-    std::string ending;  // kill, close, freeze (every thread stops) or hang (only the main thread stops).
+    std::string ending;  // kill, close, throw, freeze (every thread stops) or hang (only the main thread stops).
     unsigned watchdog;   // Milliseconds.
+    std::string guard = "";  // Application code that stops the axis: catch, thread or process.
 };
 const std::map<std::string, Mode> modes = {
     {"no-event-kill", {"none", "kill", 1000}},
@@ -44,6 +48,11 @@ const std::map<std::string, Mode> modes = {
     {"timeout-event-kill-2000", {"timeout", "kill", 2000}},
     {"timeout-event-freeze", {"timeout", "freeze", 1000}},
     {"timeout-event-hang", {"timeout", "hang", 1000}},
+    {"uncaught-throw", {"none", "throw", 1000}},
+    {"catch-throw", {"none", "throw", 1000, "catch"}},
+    {"thread-hang", {"none", "hang", 1000, "thread"}},
+    {"process-kill", {"none", "kill", 1000, "process"}},
+    {"process-hang", {"none", "hang", 1000, "process"}},
 };
 
 void check(int code, const std::string& operation) {
@@ -110,6 +119,60 @@ double position(CoreMotion& core, long long* cycle = nullptr) {
     return s.axesStatus[0].posCmd;
 }
 
+constexpr int silence_ms = 100;  // The guards stop the axis when the main loop has been silent this long.
+
+// Guard 1: a thread of the application watches the main loop. It shares the fate of the process.
+struct WatchThread {
+    std::atomic<Clock::time_point> last{Clock::now()};
+    std::atomic<bool> running{true};
+    std::thread thread;
+    explicit WatchThread(CoreMotion& core) : thread([this, &core] {
+        while (running) {
+            if (Clock::now() - last.load() > std::chrono::milliseconds(silence_ms)) {
+                core.motion->Stop(0);
+                return;
+            }
+            std::this_thread::sleep_for(5ms);
+        }
+    }) {}
+    ~WatchThread() { running = false; thread.join(); }
+    void alive() { last = Clock::now(); }
+};
+
+// Guard 2: another process, with its own connection, reads a heartbeat from a pipe.
+int monitor(const std::string& sdk, int heartbeat, int ready) {
+    WMX3Api api;
+    CoreMotion core(&api);
+    connect(api, sdk);
+    if (write(ready, "r", 1) != 1) return 1;
+    char buffer[256];
+    while (true) {
+        pollfd fd{heartbeat, POLLIN, 0};
+        const int changed = poll(&fd, 1, silence_ms);           // 0: no heartbeat for 100 ms.
+        if (changed > 0 && read(heartbeat, buffer, sizeof buffer) > 0) continue;
+        core.motion->Stop(0);                                  // Silent, or the pipe closed because the process ended.
+        break;
+    }
+    return api.CloseDevice();
+}
+
+int start_monitor(const std::string& sdk) {
+    int heartbeat[2], ready[2];
+    if (pipe2(heartbeat, O_CLOEXEC) || pipe2(ready, O_CLOEXEC)) throw std::runtime_error("pipe");
+    if (fork() == 0) {
+        fcntl(heartbeat[0], F_SETFD, 0);
+        fcntl(ready[1], F_SETFD, 0);
+        execl("/proc/self/exe", "app_crash", sdk.c_str(), "monitor", std::to_string(heartbeat[0]).c_str(), std::to_string(ready[1]).c_str(), nullptr);
+        _exit(127);
+    }
+    close(heartbeat[0]);
+    close(ready[1]);
+    char byte;
+    if (read(ready[0], &byte, 1) != 1) throw std::runtime_error("The monitor did not start");
+    close(ready[0]);
+    return heartbeat[1];
+}
+
 // Child process: start the move, then end at position 500.
 int application(const std::string& sdk, const Mode& mode, int report, bool first, bool quit = false, bool spare = false) {
     // The engine rejects the event for device 0, the ID of the first connection. A spare connection can take it.
@@ -124,9 +187,13 @@ int application(const std::string& sdk, const Mode& mode, int report, bool first
         check(core.axisControl->SetServoOn(0, true, timeout_ms), "Servo on");
     }
     if (quit) check(api.AutoQuitWithoutActiveDev(true), "AutoQuitWithoutActiveDev");
+    signal(SIGPIPE, SIG_IGN);  // Report a lost monitor as an error of write() instead of ending here.
     if (mode.watchdog) check(api.SetWatchdog(mode.watchdog), "SetWatchdog");
     if (mode.event == "timeout") stop_axis_when_app_is_lost(api, events, 0);
     if (mode.event == "close") stop_axis_when_device_closes(api, events, 0);
+    const int heartbeat = mode.guard == "process" ? start_monitor(sdk) : -1;
+    std::unique_ptr<WatchThread> watch;
+    if (mode.guard == "thread") watch = std::make_unique<WatchThread>(core);
     Motion::PosCommand move(0, target, Profile::SetupTrapezoidal(500, 5000, 5000));
     check(core.motion->StartPos(&move), "StartPos");
 
@@ -134,8 +201,25 @@ int application(const std::string& sdk, const Mode& mode, int report, bool first
     int device = 0;
     check(api.GetDeviceID(&device), "GetDeviceID");
     message[0] = device;
-    while (position(core, &message[1]) < end_position) std::this_thread::yield();
-    if (write(report, message, sizeof message) != sizeof message) return 1;
+    const auto main_loop = [&] {
+        while (position(core, &message[1]) < end_position) {
+            if (watch) watch->alive();
+            if (heartbeat >= 0 && write(heartbeat, "h", 1) != 1) throw std::runtime_error("The monitor ended");
+            std::this_thread::sleep_for(1ms);
+        }
+        if (write(report, message, sizeof message) != sizeof message) throw std::runtime_error("The recorder ended");
+        if (mode.ending == "throw") throw std::runtime_error("Something went wrong");
+    };
+    if (mode.guard == "catch") {
+        try {
+            main_loop();
+        } catch (const std::exception&) {
+            core.motion->Stop(0);
+            core.motion->Wait(0);
+            return 1;
+        }
+    }
+    main_loop();
 
     if (mode.ending == "kill") raise(SIGKILL);
     if (mode.ending == "freeze") raise(SIGSTOP);
@@ -301,6 +385,12 @@ void alone(const std::string& sdk, const std::string& setting) {
 
 int main(int argc, char** argv) {
     try {
+        if (argc >= 5 && std::string(argv[2]) == "monitor") return monitor(argv[1], std::atoi(argv[3]), std::atoi(argv[4]));
+        if (argc >= 5 && std::string(argv[2]) == "application" && modes.at(argv[3]).ending == "throw") {
+            // Outside any handler, so that an uncaught exception really ends the process.
+            struct Leave { static int run(char** v) noexcept { return application(v[1], modes.at(v[3]), std::atoi(v[4]), false); } };
+            return Leave::run(argv);
+        }
         if (argc >= 5 && std::string(argv[2]) == "application") return application(argv[1], modes.at(argv[3]), std::atoi(argv[4]), false);
         if (argc >= 5 && std::string(argv[2]) == "alone") {
             const std::string setting = argv[3];
