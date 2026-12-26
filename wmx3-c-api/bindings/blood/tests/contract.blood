@@ -1,0 +1,29 @@
+namespace wmx3c
+
+test "ABI v1 and timeout text" {
+    provide { Native } {
+        assert Native.abi_version() == 1
+        let buf: [u8; 256] = [0u8; 256]
+        assert error_message(65616, mut buf) == 0
+        assert buf[0] != 0
+    }
+}
+
+test "axis count must match output capacity" {
+    provide { Native } {
+        let d = Device.new()
+        let s = Status {}
+        let axes: [AxisStatus; 1] = [AxisStatus {}]
+        assert d.get_status(mut s, [1u32, 0u32], mut axes) == -1
+    }
+}
+
+test "empty log buffer rejected" {
+    provide { Native } {
+        let d = Device.new()
+        let buf: Vec<LogSample> = []
+        let n = 0u32
+        let overflow = 0u32
+        assert d.log_read(mut buf, mut n, mut overflow) == -1
+    }
+}

@@ -1,0 +1,8 @@
+Package {
+    name: "wmx3c"
+    entry: "wmx3c.main"
+    ffi: Ffi {
+        symbols: ["wmx3c_*", "usleep"]
+        linux: Link { libs: ["wmx3c"], lib_dirs: ["lib"] }
+    }
+}

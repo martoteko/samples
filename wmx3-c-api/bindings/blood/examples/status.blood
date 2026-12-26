@@ -1,0 +1,18 @@
+namespace wmx3c
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { Native, std.sys.SystemEnv, std.mem.Arena } {
+        let args = std.os.args()
+        if args.len() != 1 { return 2 }
+        let path = try { std.ffi.CStr.from_str(args[0])? } catch { std.Malformed { .. } => { return 2 } }
+        let d = Device {}
+        let rc = d.open(path)
+        if rc != 0 { std.sys.Stdio.eprintln("open: $rc"); return 1 }
+        let s = AxisStatus {}
+        let result = d.get_axis_status(0, mut s)
+        let closed = d.close()
+        if result != 0 || closed != 0 { return 1 }
+        std.sys.Stdio.eprintln("axis 0 command=${s.command_position} actual=${s.actual_position}")
+        0
+    }
+}
