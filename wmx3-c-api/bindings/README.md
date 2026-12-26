@@ -8,6 +8,7 @@
 | [lua/](lua/README.md) | 実装済み | Lua 5.4 C モジュール |
 | dotnet/ | 構想 | C# の P/Invoke |
 | [python/](python/README.md) | 実装済み | Python 3.10+、ctypes |
+| [zig/](zig/README.md) | 実装済み | Zig 0.14.1、@cImport |
 
 ## 言語を追加するとき
 
