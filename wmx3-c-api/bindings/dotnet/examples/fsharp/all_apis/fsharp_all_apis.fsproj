@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../Wmx3c.FSharp/Wmx3c.FSharp.fsproj" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+</Project>

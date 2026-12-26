@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | [rust/](rust/README.md) | 実装済み | Cargo、extern "C" |
 | [lua/](lua/README.md) | 実装済み | Lua 5.4 C モジュール |
-| dotnet/ | 構想 | C# の P/Invoke |
+| [dotnet/](dotnet/README.md) | 実装済み | C#・F#、.NET 8、P/Invoke |
 | [python/](python/README.md) | 実装済み | Python 3.10+、ctypes |
 | [zig/](zig/README.md) | 実装済み | Zig 0.14.1、@cImport |
 | [go/](go/README.md) | 実装済み | Go 1.20 以上、cgo |
@@ -23,6 +23,8 @@
 | [Python](python/wmx3c.py) | `with`、ログのイテレータ、例外チェーン、所有スレッド検査 | 大量ログの読み出しコストを計測する |
 | [Zig](zig/wmx3c.zig) | `@cImport`、世代ごとの ID、`errdefer`、借用スライス | 接続管理用のアロケータを選択可能にする |
 | [Go](go/wmx3c.go) | OS スレッドに固定した goroutine、`WaitContext`、`defer` で閉じる記録 | 高頻度のログ取得時の割り当てを計測する |
+| [C#](dotnet/Wmx3c/Device.cs) | `using`、`Span<T>`、例外 | Windows x64 での動作確認 |
+| [F#](dotnet/Wmx3c.FSharp/Api.fs) | `use`、`Result`、判別共用体、`seq` | Windows x64 での動作確認 |
 | [Blood](blood/device.blood) | linear、型付きエラー、範囲制約、読み取り専用サービス | 記録や通信の寿命も型で表現できるか検討する |
 
 ## 言語を追加するとき
