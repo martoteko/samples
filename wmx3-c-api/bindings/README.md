@@ -5,7 +5,7 @@
 | ディレクトリ | 対応状況 | 呼び出し方法 |
 | --- | --- | --- |
 | [rust/](rust/README.md) | 実装済み | Cargo、extern "C" |
-| lua/ | 構想 | 標準 Lua では C モジュール、LuaJIT では FFI が候補 |
+| [lua/](lua/README.md) | 実装済み | Lua 5.4 C モジュール |
 | dotnet/ | 構想 | C# の P/Invoke |
 | python/ | 構想 | ctypes |
 

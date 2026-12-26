@@ -94,3 +94,8 @@ foreach(declaration IN LISTS declarations)
 endforeach()
 list(LENGTH declarations api_count)
 message(STATUS "all_apis.c covers ${api_count} public declarations")
+
+option(WMX3C_BUILD_LUA "Build the Lua 5.4 module" OFF)
+if(WMX3C_BUILD_LUA)
+    add_subdirectory(bindings/lua)
+endif()
