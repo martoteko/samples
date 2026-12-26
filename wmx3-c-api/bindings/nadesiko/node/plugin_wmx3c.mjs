@@ -76,7 +76,10 @@ command('軸状態取得', ['の'], n => {
   call('get_axis_status', integer(n), buf)
   return axis.read(buf)
 })
-command('サーボ設定', ['を', 'に'], (n, on) => call('set_servo', integer(n), integer(on, 1), 5000))
+function setServo(n, on) {
+  return call('set_servo', integer(n), integer(on, 1), 5000)
+}
+command('サーボ設定', ['を', 'に'], setServo)
 for (const [name, op] of Object.entries({
   軸異常解除: 'clear_axis_alarm', アンプ異常解除: 'clear_amp_alarm', 原点復帰: 'home',
   一時停止: 'pause', 再開: 'resume', 停止: 'stop'
@@ -116,3 +119,14 @@ command('記録取得', ['まで'], capacity => {
   return { 超過: overflow[0], 件数: count[0],
     記録: Array.from({ length: count[0] }, (_, i) => sample.read(buf, i)) }
 })
+
+// Axis numbers are zero-based WMX3 IDs, not ordinal numbers.
+for (let id = 0; id < 128; id++) {
+  plugin['軸' + id] = { type: 'const', value: id }
+}
+for (const [name, on] of [['サーボオン', 1], ['サーボオフ', 0]]) {
+  plugin[name] = { type: 'func', josi: [['を']], fn: n => setServo(n, on) }
+}
+for (const name of ['原点復帰', '相対移動', '絶対移動', 'ジョグ', '軸異常解除', 'アンプ異常解除']) {
+  plugin[name] = plugin['WMX' + name]
+}

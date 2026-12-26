@@ -41,3 +41,23 @@ test('timeout is distinct from native failure and close consumes on error', t =>
   assert.throws(() => run('切断'), { code: -3 })
   assert.equal(run('切断'), 0)
 })
+
+test('Japanese servo commands preserve axis IDs and set the correct flag', t => {
+  t.mock.method(api, 'open', (_path, _flags, _timeout, out) => {
+    out[0] = 1n
+    return 0
+  })
+  t.mock.method(api, 'close', () => 0)
+  const servo = t.mock.method(api, 'set_servo', () => 0)
+  run('接続', '/mock')
+  try {
+    plugin.サーボオン.fn(plugin.軸1.value)
+    plugin.サーボオフ.fn(plugin.軸1.value)
+    run('サーボ設定', plugin.軸0.value, 1)
+    assert.deepEqual(servo.mock.calls.map(c => c.arguments.slice(1)), [
+      [1, 1, 5000], [1, 0, 5000], [0, 1, 5000]
+    ])
+  } finally {
+    run('切断')
+  }
+})
