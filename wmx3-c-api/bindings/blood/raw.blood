@@ -1,0 +1,83 @@
+namespace wmx3c
+
+@repr(C) @derive(Copy)
+pub struct Profile {
+    velocity: f64
+    acceleration: f64
+    deceleration: f64
+}
+
+@repr(C) @derive(Copy)
+pub struct Status {
+    cycle: i64 = 0
+    cycle_time_ms: f64 = 0.0
+    engine_state: i32 = 0
+    emergency_stop: u32 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct AxisStatus {
+    command_position: f64 = 0.0
+    actual_position: f64 = 0.0
+    command_velocity: f64 = 0.0
+    actual_velocity: f64 = 0.0
+    op_state: i32 = 0
+    detail_op_state: i32 = 0
+    amp_alarm_code: i32 = 0
+    servo_on: u32 = 0
+    servo_offline: u32 = 0
+    amp_alarm: u32 = 0
+    following_error_alarm: u32 = 0
+    encoder_delta_overflow_alarm: u32 = 0
+    home_state: i32 = 0
+    home_error: i32 = 0
+    home_done: u32 = 0
+    in_position: u32 = 0
+    command_distribution_end: u32 = 0
+    position_set: u32 = 0
+    motion_complete: u32 = 0
+    motion_paused: u32 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct LogSample {
+    cycle: i64 = 0
+    command_position: f64 = 0.0
+    actual_position: f64 = 0.0
+    command_velocity: f64 = 0.0
+    actual_velocity: f64 = 0.0
+    op_state: i32 = 0
+    detail_op_state: i32 = 0
+}
+
+pub extern service Native {
+    fn abi_version() -> u32 = "wmx3c_abi_version"
+    priv fn error_message(code: i32, @ptr mut buf: [u8], capacity: u32) -> i32 = "wmx3c_error_message"
+    priv fn open(path: std.ffi.CStr, flags: u32, timeout_ms: u32, mut handle: u64) -> i32 = "wmx3c_open"
+    priv fn close(h: u64) -> i32 = "wmx3c_close"
+    priv fn get_status(h: u64, mut state: Status, @ptr axes: [u32], count: u32, @ptr mut states: [AxisStatus]) -> i32 = "wmx3c_get_status"
+    priv fn log_read(h: u64, @ptr mut samples: [LogSample], capacity: u32, mut count: u32, mut overflow: u32) -> i32 = "wmx3c_log_read"
+    priv fn start_communication(h: u64, timeout_ms: u32) -> i32 = "wmx3c_start_communication"
+    priv fn stop_communication(h: u64, timeout_ms: u32) -> i32 = "wmx3c_stop_communication"
+    priv fn get_axis_status(h: u64, axis: u32, mut out: AxisStatus) -> i32 = "wmx3c_get_axis_status"
+    priv fn set_servo(h: u64, axis: u32, on: u32, timeout_ms: u32) -> i32 = "wmx3c_set_servo"
+    priv fn clear_axis_alarm(h: u64, axis: u32) -> i32 = "wmx3c_clear_axis_alarm"
+    priv fn clear_amp_alarm(h: u64, axis: u32) -> i32 = "wmx3c_clear_amp_alarm"
+    priv fn home(h: u64, axis: u32) -> i32 = "wmx3c_home"
+    priv fn move_absolute(h: u64, axis: u32, target: f64, profile: Profile) -> i32 = "wmx3c_move_absolute"
+    priv fn move_relative(h: u64, axis: u32, distance: f64, profile: Profile) -> i32 = "wmx3c_move_relative"
+    priv fn jog(h: u64, axis: u32, profile: Profile) -> i32 = "wmx3c_jog"
+    priv fn pause(h: u64, axis: u32) -> i32 = "wmx3c_pause"
+    priv fn resume(h: u64, axis: u32) -> i32 = "wmx3c_resume"
+    priv fn stop(h: u64, axis: u32) -> i32 = "wmx3c_stop"
+    priv fn wait(h: u64, axis: u32, timeout_ms: u32) -> i32 = "wmx3c_wait"
+    priv fn read_input_bit(h: u64, address: u32, bit: u32, mut out: u8) -> i32 = "wmx3c_read_input_bit"
+    priv fn read_output_bit(h: u64, address: u32, bit: u32, mut out: u8) -> i32 = "wmx3c_read_output_bit"
+    priv fn write_output_bit(h: u64, address: u32, bit: u32, value: u8) -> i32 = "wmx3c_write_output_bit"
+    priv fn read_input_byte(h: u64, address: u32, mut out: u8) -> i32 = "wmx3c_read_input_byte"
+    priv fn read_output_byte(h: u64, address: u32, mut out: u8) -> i32 = "wmx3c_read_output_byte"
+    priv fn write_output_byte(h: u64, address: u32, value: u8) -> i32 = "wmx3c_write_output_byte"
+    priv fn log_start(h: u64, channel: u32, axis: u32) -> i32 = "wmx3c_log_start"
+    priv fn log_stop(h: u64) -> i32 = "wmx3c_log_stop"
+    priv fn log_close(h: u64) -> i32 = "wmx3c_log_close"
+}

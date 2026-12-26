@@ -12,6 +12,19 @@
 | [go/](go/README.md) | 実装済み | Go 1.20 以上、cgo |
 | [blood/](blood/README.md) | 実装済み | Blood 0.0.23、extern service、Linux x86-64 |
 
+## 言語ごとの設計とレビュー
+
+共通の基準は C ABI、エラー番号、Simulation での動作です。公開 API は各言語の所有権とエラー処理に合わせます。次の表の最終列は今後の改善候補です。
+
+| 言語 | 現在の設計 | 次に検討する点 |
+| --- | --- | --- |
+| [Rust](rust/src/lib.rs) | `Drop`、所有権を消費する `close`、`!Send` と `!Sync`、借用ログ | 記録専用のガードでログ終了忘れを防ぐ |
+| [Lua](lua/wmx3c_lua.c) | userdata、`__close` と `__gc`、失敗時に nil・説明・番号を返す | 暗黙終了で戻り値が捨てられるため、終了エラーを検査する例を充実させる |
+| [Python](python/wmx3c.py) | `with`、例外、所有スレッド検査 | 本体と終了処理が両方失敗したときの例外をテストする |
+| [Zig](zig/wmx3c.zig) | `@cImport`、エラー集合、呼び出し元のスライス | コピーされたハンドルの二重終了を防ぐ設計を検討する |
+| [Go](go/wmx3c.go) | OS スレッドに固定した goroutine、数値を保持する error | 長時間の Wait が Stop を待たせるため、短い待機と context を組み合わせる |
+| [Blood](blood/device.blood) | linear、型付きエラー、範囲制約、読み取り専用サービス | 記録や通信の寿命も型で表現できるか検討する |
+
 ## 言語を追加するとき
 
 - この下に言語ごとのディレクトリを作り、パッケージ定義、実装、使用例、テスト、README をまとめます。各言語から直接 `wmx3c` にリンクし、SDK 操作は共通の C ABI に集約します。

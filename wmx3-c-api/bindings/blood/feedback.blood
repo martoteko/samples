@@ -1,0 +1,23 @@
+namespace wmx3c
+
+// Applications that only need a snapshot need no authority to issue motion.
+pub service Feedback {
+    fn snapshot(path: str, axis: u32) -> AxisStatus fails { WmxError }
+}
+
+pub layer Feedback.Live: Feedback needs { Native } {
+    fn snapshot(path: str, axis: u32) -> AxisStatus fails { WmxError } {
+        let d = provide { std.mem.Arena } {
+            let cpath = try { std.ffi.CStr.from_str(path)? } catch {
+                std.Malformed { .. } => { fail WmxError.InvalidArgument }
+            }
+            Device.open(cpath)?
+        }
+        let state = {
+            errdefer close_quiet(move d)
+            d.axis_status(axis)?
+        }
+        close(move d)?
+        state
+    }
+}

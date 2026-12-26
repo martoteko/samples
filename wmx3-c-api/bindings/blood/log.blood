@@ -1,0 +1,41 @@
+namespace wmx3c
+
+pub fn Device.log_start(d: Device, channel: u32, axis: u32) needs { Native } fails { WmxError } {
+    check(Native.log_start(d.raw, channel, axis))?
+}
+
+pub fn Device.log_stop(d: Device) needs { Native } fails { WmxError } {
+    check(Native.log_stop(d.raw))?
+}
+
+pub fn Device.log_close(d: Device) needs { Native } fails { WmxError } {
+    check(Native.log_close(d.raw))?
+}
+
+pub struct Batch { count: u64, overflow: bool }
+
+pub fn Device.log_read(d: Device, mut samples: [LogSample]) -> Batch needs { Native } fails { WmxError } {
+    let n = samples.len()
+    if n == 0 || n > 4294967295u64 { fail WmxError.InvalidArgument }
+    let count = 0u32
+    let overflow = 0u32
+    check(Native.log_read(d.raw, mut samples, n.to_u32(), mut count, mut overflow))?
+    Batch { count: count.to_u64(), overflow: overflow != 0 }
+}
+
+// A timeout keeps the motion active. An empty read only finishes a stopped log.
+@derive(Copy, Eq, Ord, Hash)
+pub enum LogPhase { Wait, Poll, Stop, Drain, Done }
+
+pub fn LogPhase.after_wait(idle: bool) -> LogPhase {
+    if idle { .Stop } else { .Poll }
+}
+
+pub fn LogPhase.after_read(phase: LogPhase, empty: bool) -> LogPhase {
+    if !empty { return phase }
+    match phase {
+        .Poll => .Wait,
+        .Drain => .Done,
+        _ => phase,
+    }
+}

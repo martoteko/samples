@@ -1,0 +1,49 @@
+namespace wmx3c
+
+pub type TimeoutMs = u32 where self > 0 && self < 4294967295
+pub type Bit = u32 where self < 8
+
+// The opaque pointer is one word on Linux x86-64. Only open creates an owner.
+pub linear struct Device { priv raw: u64 }
+
+pub struct Options {
+    timeout_ms: TimeoutMs = 5000
+    allow_hardware: bool = false
+    keep_engine: bool = false
+}
+
+pub fn Device.open(path: std.ffi.CStr) -> Device needs { Native } fails { WmxError } {
+    Device.open_with(path, Options {})?
+}
+
+pub fn Device.open_with(path: std.ffi.CStr, options: Options) -> Device needs { Native } fails { WmxError } {
+    if Native.abi_version() != 1 { fail WmxError.IncompatibleAbi }
+    let flags = 0u32
+    if options.allow_hardware { flags += 1 }
+    if options.keep_engine { flags += 2 }
+    let raw = 0u64
+    check(Native.open(path, flags, options.timeout_ms, mut raw))?
+    Device { raw }
+}
+
+// C consumes the handle even when close reports an error.
+pub fn close(move d: Device) needs { Native } fails { WmxError } {
+    match d { Device { raw } => { check(Native.close(raw))? } }
+}
+
+pub fn close_quiet(move d: Device) needs { Native } {
+    try { close(move d)? } catch { _ => () }
+}
+
+pub fn Device.axis_status(d: Device, axis: u32) -> AxisStatus needs { Native } fails { WmxError } {
+    let s = AxisStatus {}
+    check(Native.get_axis_status(d.raw, axis, mut s))?
+    s
+}
+
+pub fn Device.status(d: Device, axes: [u32], mut states: [AxisStatus]) -> Status needs { Native } fails { WmxError } {
+    if axes.len() != states.len() || axes.len() > 4294967295u64 { fail WmxError.InvalidArgument }
+    let s = Status {}
+    check(Native.get_status(d.raw, mut s, axes, axes.len().to_u32(), mut states))?
+    s
+}

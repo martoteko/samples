@@ -5,50 +5,36 @@ extern service Delay {
     fn sleep_us(us: u32) -> i32 = "usleep"
 }
 
-struct Failure { code: i32 }
+@derive(Show)
+struct Validation { reason: str }
 
-fn check(rc: i32) fails { Failure } {
-    if rc != 0 { fail Failure { code: rc } }
+fn restore(d: Device, saved: u8) needs { Native, std.sys.Stdio } {
+    try { d.write_output_byte(0, saved)? } catch { e => std.sys.Stdio.eprintln("restore: $e") }
 }
 
-fn output_test(d: Device) needs { Native, Delay } fails { Failure } {
-    check(d.write_output_byte(0, 64))?
-    check(d.write_output_bit(0, 2, 1))?
+fn digital_io(d: Device) needs { Native, Delay, std.sys.Stdio } fails { WmxError, Validation } {
+    let input = d.read_input_byte(0)?
+    if (input % 2 != 0) != d.read_input_bit(0, 0)? { fail Validation { reason: "InputMismatch" } }
+    let saved = d.read_output_byte(0)?
+    errdefer restore(d, saved)
+    d.write_output_byte(0, 64)?
+    d.write_output_bit(0, 2, true)?
     for _ in 0..200 {
         let _ = Delay.sleep_us(5000)
-        let b = 0u8
-        let bit = 0u8
-        check(d.read_output_byte(0, mut b))?
-        check(d.read_output_bit(0, 2, mut bit))?
-        if b == 68 && bit == 1 { return }
-    }
-    fail Failure { code: -101 }
-}
-
-fn digital_io(d: Device) needs { Native, Delay } fails { Failure } {
-    let b = 0u8
-    let bit = 0u8
-    check(d.read_input_byte(0, mut b))?
-    check(d.read_input_bit(0, 0, mut bit))?
-    if b % 2 != bit { fail Failure { code: -102 } }
-    let saved = 0u8
-    check(d.read_output_byte(0, mut saved))?
-    try { output_test(d)? } catch {
-        Failure { code } => {
-            let _ = d.write_output_byte(0, saved)
-            fail Failure { code }
+        if d.read_output_byte(0)? == 68 && d.read_output_bit(0, 2)? {
+            d.write_output_byte(0, saved)?
+            return
         }
     }
-    check(d.write_output_byte(0, saved))?
+    fail Validation { reason: "OutputMismatch" }
 }
 
 enum Goal { Servo, Home, Jog, Paused, Position(f64) }
 
-fn await_state(d: Device, goal: Goal) -> f64 needs { Native, Delay } fails { Failure } {
+fn await_state(d: Device, goal: Goal) -> f64 needs { Native, Delay } fails { WmxError, Validation } {
     for _ in 0..200 {
         let _ = Delay.sleep_us(5000)
-        let s = AxisStatus {}
-        check(d.get_axis_status(1, mut s))?
+        let s = d.axis_status(1)?
         let ready = match goal {
             .Servo => s.servo_on != 0 && s.amp_alarm == 0,
             .Home => s.home_done != 0 && s.home_error == 0 && s.op_state == 0,
@@ -58,105 +44,126 @@ fn await_state(d: Device, goal: Goal) -> f64 needs { Native, Delay } fails { Fai
         }
         if ready { return s.command_position }
     }
-    fail Failure { code: -103 }
+    fail Validation { reason: "StatusTimeout" }
 }
 
-fn record(d: Device, profile: Profile) needs { Native, std.sys.Stdio } fails { Failure } {
-    check(d.move_relative(1, 200.0, profile))?
+fn record(d: Device, profile: Profile) needs { Native, std.sys.Stdio } fails { WmxError, Validation } {
+    d.move_relative(1, 200.0, profile)?
     let samples: [LogSample; 100] = [LogSample {}; 100]
     let previous = 0i64
     let total = 0u64
-    for _ in 0..250 {
-        // A short timeout leaves motion active. Drain before waiting again.
-        let rc = d.wait(1, 20)
-        if rc != 65616 { check(rc)?; check(d.log_stop())? }
-        for _ in 0..100 {
-            let n = 0u32
-            let overflow = 0u32
-            check(d.log_read(mut samples, mut n, mut overflow))?
-            if overflow != 0 { fail Failure { code: -104 } }
-            if n == 0 {
-                if rc == 0 {
-                    if total == 0 { fail Failure { code: -105 } }
-                    std.sys.Stdio.eprintln("$total consecutive samples")
-                    return
+    let phase = LogPhase.Wait
+    let waits = 0u32
+    for _ in 0..25000 {
+        match phase {
+            .Wait => {
+                if waits >= 250 { fail Validation { reason: "LogTimeout" } }
+                waits += 1
+                let idle = try { d.wait(1, 20)?; true } catch {
+                    WmxError.WaitTimeout => false,
+                    _ => ?,
                 }
-                break
-            }
-            for i in 0..n.to_u64() {
-                let cycle = samples[i].cycle
-                if total != 0 && cycle != previous + 1 { fail Failure { code: -106 } }
-                previous = cycle
-                total += 1
-            }
+                phase = LogPhase.after_wait(idle)
+            },
+            .Stop => { d.log_stop()?; phase = .Drain },
+            .Poll | .Drain => {
+                let batch = d.log_read(mut samples)?
+                if batch.overflow { fail Validation { reason: "Overflow" } }
+                for i in 0..batch.count {
+                    let cycle = samples[i].cycle
+                    if total != 0 && cycle != previous + 1 { fail Validation { reason: "MissingCycle" } }
+                    previous = cycle
+                    total += 1
+                }
+                phase = phase.after_read(batch.count == 0)
+            },
+            .Done => {
+                if total == 0 { fail Validation { reason: "EmptyLog" } }
+                std.sys.Stdio.eprintln("$total consecutive samples")
+                return
+            },
         }
     }
-    fail Failure { code: -107 }
+    fail Validation { reason: "LogTimeout" }
 }
 
-fn motion(d: Device) needs { Native, Delay, std.sys.Stdio } fails { Failure } {
-    check(d.clear_axis_alarm(1))?
-    check(d.clear_amp_alarm(1))?
-    check(d.set_servo(1, 1, 5000))?
+fn release_log(d: Device) needs { Native, std.sys.Stdio } {
+    try { d.log_close()? } catch { e => std.sys.Stdio.eprintln("log_close: $e") }
+}
+
+fn logged_move(d: Device, p: Profile) needs { Native, std.sys.Stdio } fails { WmxError, Validation } {
+    d.log_start(0, 1)?
+    {
+        errdefer release_log(d)
+        record(d, p)?
+    }
+    d.log_close()?
+}
+
+fn stop_axis(d: Device) needs { Native, std.sys.Stdio } {
+    try { d.stop(1)? } catch { e => std.sys.Stdio.eprintln("stop: $e") }
+    try { d.wait(1, 5000)? } catch { e => std.sys.Stdio.eprintln("wait: $e") }
+    try { d.set_servo(1, false, 5000)? } catch { e => std.sys.Stdio.eprintln("servo off: $e") }
+}
+
+fn motion(d: Device) needs { Native, Delay, std.sys.Stdio } fails { WmxError, Validation } {
+    errdefer stop_axis(d)
+    d.clear_axis_alarm(1)?
+    d.clear_amp_alarm(1)?
+    d.set_servo(1, true, 5000)?
     let _ = await_state(d, .Servo)?
-    check(d.home(1))?
-    check(d.wait(1, 5000))?
+    d.home(1)?
+    d.wait(1, 5000)?
     let start = await_state(d, .Home)?
     let p = Profile { velocity: 1000.0, acceleration: 10000.0, deceleration: 10000.0 }
-    check(d.log_start(0, 1))?
-    try { record(d, p)? } catch {
-        Failure { code } => {
-            let _ = d.log_close()
-            fail Failure { code }
-        }
-    }
-    check(d.log_close())?
+    logged_move(d, p)?
     let _ = await_state(d, .Position(start + 200.0))?
-    check(d.jog(1, Profile { velocity: -200.0, ..p }))?
+    d.jog(1, Profile { velocity: -200.0, ..p })?
     let _ = await_state(d, .Jog)?
-    check(d.stop(1))?
-    check(d.wait(1, 5000))?
-    check(d.move_absolute(1, start, p))?
+    d.stop(1)?
+    d.wait(1, 5000)?
+    d.move_absolute(1, start, p)?
     let _ = Delay.sleep_us(5000)
-    check(d.pause(1))?
+    d.pause(1)?
     let _ = await_state(d, .Paused)?
-    check(d.resume(1))?
-    check(d.wait(1, 5000))?
+    d.resume(1)?
+    d.wait(1, 5000)?
     let _ = await_state(d, .Position(start))?
+    d.set_servo(1, false, 5000)?
 }
 
-fn exercise(d: Device) needs { Native, Delay, std.sys.Stdio } fails { Failure } {
-    check(d.start_communication(5000))?
-    let s = Status {}
+fn stop_link(d: Device) needs { Native, std.sys.Stdio } {
+    try { d.stop_communication(5000)? } catch { e => std.sys.Stdio.eprintln("stop communication: $e") }
+}
+
+fn exercise(d: Device) needs { Native, Delay, std.sys.Stdio } fails { WmxError, Validation } {
     let axes: [AxisStatus; 2] = [AxisStatus {}; 2]
-    check(d.get_status(mut s, [1u32, 0u32], mut axes))?
-    if s.engine_state != 2 || s.emergency_stop != 0 || axes[0].servo_on != 0 || axes[0].op_state != 0 {
-        fail Failure { code: -108 }
-    }
-    digital_io(d)?
-    try { motion(d)? } catch {
-        Failure { code } => {
-            let _ = d.stop(1)
-            let _ = d.wait(1, 5000)
-            let _ = d.set_servo(1, 0, 5000)
-            fail Failure { code }
+    let ids = [1u32, 0u32]
+    if d.status(ids, mut axes)?.engine_state == 2 { fail Validation { reason: "AlreadyCommunicating" } }
+    {
+        // Even a timed-out start can take effect.
+        errdefer stop_link(d)
+        d.start_communication(5000)?
+        let s = d.status(ids, mut axes)?
+        if s.engine_state != 2 || s.emergency_stop != 0 || axes[0].servo_on != 0 || axes[0].op_state != 0 {
+            fail Validation { reason: "UnexpectedState" }
         }
+        digital_io(d)?
+        motion(d)?
     }
-    check(d.set_servo(1, 0, 5000))?
+    d.stop_communication(5000)?
 }
 
-fn run_simulation(d: Device) needs { Native, Delay, std.sys.Stdio } fails { Failure } {
-    let s = Status {}
-    let out: [AxisStatus; 1] = [AxisStatus {}]
-    check(d.get_status(mut s, [0u32], mut out))?
-    if s.engine_state == 2 { fail Failure { code: -109 } }
-    try { exercise(d)? } catch {
-        Failure { code } => {
-            let _ = d.stop_communication(5000)
-            fail Failure { code }
-        }
+fn run_simulation(path: std.ffi.CStr) needs { Native, Delay, std.sys.Stdio } fails { WmxError, Validation } {
+    let buf: [u8; 256] = [0u8; 256]
+    WmxError.WaitTimeout.message(mut buf)?
+    if buf[0] == 0 { fail Validation { reason: "MissingMessage" } }
+    let d = Device.open(path)?
+    {
+        errdefer close_quiet(move d)
+        exercise(d)?
     }
-    check(d.stop_communication(5000))?
+    close(move d)?
 }
 
 namespace wmx3c.all_apis
@@ -166,18 +173,13 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
         let args = std.os.args()
         if args.len() != 1 { return 2 }
         let path = try { std.ffi.CStr.from_str(args[0])? } catch { std.Malformed { .. } => { return 2 } }
-        let buf: [u8; 256] = [0u8; 256]
-        if wmx3c.error_message(65616, mut buf) != 0 || buf[0] == 0 { return 1 }
-        let d = wmx3c.Device.new()
-        let rc = d.open(path)
-        if rc != 0 { std.sys.Stdio.eprintln("open: $rc"); return 1 }
-        let result = try { wmx3c.run_simulation(d)?; 0i32 } catch { wmx3c.Failure { code } => code }
-        let closed = d.close()
-        if result != 0 || closed != 0 {
-            std.sys.Stdio.eprintln("simulation: $result, close: $closed")
-            return 1
+        try {
+            wmx3c.run_simulation(path)?
+            std.sys.Stdio.eprintln("PASS")
+            0
+        } catch {
+            wmx3c.Validation { reason } => { std.sys.Stdio.eprintln("$reason"); 1 },
+            e => { std.sys.Stdio.eprintln("$e"); 1 },
         }
-        std.sys.Stdio.eprintln("PASS")
-        0
     }
 }

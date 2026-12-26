@@ -1,0 +1,58 @@
+namespace wmx3c
+
+// Independent history flags check the decisions used by all_apis.
+@derive(Eq, Ord, Hash, Copy)
+priv struct Trace {
+    phase: LogPhase = .Wait
+    idle: bool = false
+    stopped: bool = false
+    drained: bool = false
+}
+
+@derive(Eq, Ord, Hash, Copy)
+priv enum Event { Timeout, Idle, Stop, Samples, Empty }
+
+@derive(Copy)
+priv struct LogModel {}
+
+impl verify.Model<Trace, Event> for LogModel {
+    fn init(_m: Self, mut out: Vec<Trace>) { out.push(Trace {}) }
+
+    fn actions(_m: Self, s: Trace, mut out: Vec<Event>) {
+        match s.phase {
+            .Wait => { out.push(.Timeout); out.push(.Idle) },
+            .Stop => { out.push(.Stop) },
+            .Poll | .Drain => { out.push(.Samples); out.push(.Empty) },
+            .Done => (),
+        }
+    }
+
+    fn step(_m: Self, s: Trace, event: Event) -> Option<Trace> {
+        let next = s
+        match event {
+            .Timeout | .Idle => {
+                next.idle = event == .Idle
+                next.phase = LogPhase.after_wait(next.idle)
+            },
+            .Stop => { next.stopped = true; next.phase = .Drain },
+            .Samples | .Empty => {
+                next.drained = s.stopped && event == .Empty
+                next.phase = s.phase.after_read(event == .Empty)
+            },
+        }
+        .Some(next)
+    }
+
+    fn check(_m: Self, s: Trace, mut out: Vec<verify.FailureId>) {
+        if (s.stopped && !s.idle) || (s.phase == .Done) != s.drained ||
+            (s.phase == .Stop) != (s.idle && !s.stopped) ||
+            (s.phase == .Drain) != (s.stopped && !s.drained) {
+            out.push(verify.FailureId.invariant("log", verify.FailureKind.Custom("unsafe_drain")))
+        }
+    }
+}
+
+test "model: log stops only after idle and finishes only after draining" {
+    let spec = verify.spec<LogModel, Trace, Event>(LogModel {})
+    let _ = spec.explore(.{ name: "wmx3c_log", deadlock: false })
+}

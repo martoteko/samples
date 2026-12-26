@@ -4,26 +4,75 @@ test "ABI v1 and timeout text" {
     provide { Native } {
         assert Native.abi_version() == 1
         let buf: [u8; 256] = [0u8; 256]
-        assert error_message(65616, mut buf) == 0
+        WmxError.WaitTimeout.message(mut buf)?
         assert buf[0] != 0
     }
 }
 
-test "axis count must match output capacity" {
-    provide { Native } {
-        let d = Device.new()
-        let s = Status {}
-        let axes: [AxisStatus; 1] = [AxisStatus {}]
-        assert d.get_status(mut s, [1u32, 0u32], mut axes) == -1
+test "property: every native failure retains its signed code" {
+    verify.property(seed: 42, trials: 512) { mut t =>
+        let rc = t.draw<i32>()
+        try { check(rc)?; rc == 0 } catch { e => e.code() == rc && rc != 0 }
     }
 }
 
-test "empty log buffer rejected" {
+test "property: refinements match ABI bounds" {
+    verify.property(seed: 43, trials: 256) { mut t =>
+        let n = t.draw<u32>()
+        let bit = t.draw<u8>().to_u32()
+        let valid_time = TimeoutMs.check(n) is .Some(_)
+        let valid_bit = Bit.check(bit) is .Some(_)
+        valid_time == (n > 0 && n < 4294967295) && valid_bit == (bit < 8)
+    }
+    assert TimeoutMs.check(0) is .None
+    assert TimeoutMs.check(4294967295) is .None
+    assert TimeoutMs.check(1) is .Some(_)
+    assert Bit.check(7) is .Some(_)
+    assert Bit.check(8) is .None
+}
+
+priv layer FixedFeedback: Feedback {
+    fn snapshot(_path: str, axis: u32) -> AxisStatus {
+        AxisStatus { actual_position: if axis == 0 { 12.5 } else { 0.0 } }
+    }
+}
+
+test "mock: status example reads axis zero without opening a device" {
+    provide { FixedFeedback } {
+        let s = read_axis("unused")?
+        assert s.actual_position == 12.5
+    }
+}
+
+test "property: named errors map to the expected ABI codes" {
+    assert WmxError.WaitTimeout.code() == 65616
+    assert WmxError.InvalidArgument.code() == -1
+    assert WmxError.InvalidState.code() == -3
+    let timed_out = try { check(65616)?; false } catch { WmxError.WaitTimeout => true, _ => false }
+    assert timed_out
+}
+
+test "property: reads while moving cannot complete a log" {
+    assert LogPhase.after_wait(false) == LogPhase.Poll
+    assert LogPhase.after_wait(true) == LogPhase.Stop
+    assert LogPhase.Poll.after_read(true) == LogPhase.Wait
+    assert LogPhase.Drain.after_read(false) == LogPhase.Drain
+    assert LogPhase.Drain.after_read(true) == LogPhase.Done
+}
+
+// A null sentinel exercises the Blood-side checks without opening an engine.
+test "ABI v1 rejects mismatched status and empty log buffers" {
     provide { Native } {
-        let d = Device.new()
-        let buf: Vec<LogSample> = []
-        let n = 0u32
-        let overflow = 0u32
-        assert d.log_read(mut buf, mut n, mut overflow) == -1
+        let d = Device { raw: 0 }
+        let states: [AxisStatus; 1] = [AxisStatus {}]
+        let samples: Vec<LogSample> = []
+        let bad_axes = try { let _ = d.status([1u32, 0u32], mut states)?; false } catch {
+            WmxError.InvalidArgument => true, _ => false,
+        }
+        let bad_log = try { let _ = d.log_read(mut samples)?; false } catch {
+            WmxError.InvalidArgument => true, _ => false,
+        }
+        match d { Device { raw } => { assert raw == 0 } }
+        assert bad_axes && bad_log
     }
 }
