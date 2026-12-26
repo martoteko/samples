@@ -22,3 +22,27 @@ fn invalid_inputs_before_connecting() {
     assert!(matches!(Device::open("", 5000), Err(Error::Native(-1))));
     assert!(Error::Native(WAIT_TIMEOUT).to_string().contains("65616"));
 }
+
+#[test]
+fn all_apis_example_covers_header() {
+    let header = include_str!("../../../include/wmx3c.h");
+    let example = include_str!("../examples/all_apis.rs");
+    let mut count = 0;
+    for declaration in header.split("WMX3C_CALL wmx3c_").skip(1) {
+        let (name, _) = declaration.split_once('(').unwrap();
+        let call = match name {
+            "abi_version" => "abi_version(".to_owned(),
+            "error_message" => "Error::Native(WAIT_TIMEOUT).to_string()".to_owned(), // Display
+            "open" => "Device::open(".to_owned(),
+            "get_status" => ".snapshot(".to_owned(),
+            "get_axis_status" => ".axis_status(".to_owned(),
+            method => format!(".{method}("),
+        };
+        assert!(
+            example.contains(&call),
+            "missing wmx3c_{name} in all_apis.rs"
+        );
+        count += 1;
+    }
+    assert!(count >= 29, "unexpected header format or removed API");
+}
