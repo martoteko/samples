@@ -7,6 +7,7 @@
 #include <LogApi.h>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -36,7 +37,9 @@ constexpr double target = 2000, end_position = 500;
 
 struct Mode {
     std::string event;   // Engine event that stops the axis: none, close or timeout.
-    std::string ending;  // kill, close, throw, freeze (every thread stops) or hang (only the main thread stops).
+    // kill, close, throw, freeze (every thread stops), hang (only the main thread stops),
+    // resume (hang for 300 ms, then try to move again) or lose-monitor (the monitoring process is killed instead).
+    std::string ending;
     unsigned watchdog;   // Milliseconds.
     std::string guard = "";  // Application code that stops the axis: catch, thread or process.
 };
@@ -53,6 +56,8 @@ const std::map<std::string, Mode> modes = {
     {"thread-hang", {"none", "hang", 1000, "thread"}},
     {"process-kill", {"none", "kill", 1000, "process"}},
     {"process-hang", {"none", "hang", 1000, "process"}},
+    {"process-resume", {"none", "resume", 1000, "process"}},
+    {"monitor-lost", {"none", "lose-monitor", 1000, "process"}},
 };
 
 void check(int code, const std::string& operation) {
@@ -121,57 +126,92 @@ double position(CoreMotion& core, long long* cycle = nullptr) {
 
 constexpr int silence_ms = 100;  // The guards stop the axis when the main loop has been silent this long.
 
+void stop_now(CoreMotion& core) {
+    const int code = core.motion->Stop(0);
+    if (code != 0) std::cerr << "Stop: WMX3 error " << code << std::endl;
+}
+
 // Guard 1: a thread of the application watches the main loop. It shares the fate of the process.
 struct WatchThread {
+    WMX3Api api;  // The manual asks for one connection per thread.
+    CoreMotion core{&api};
     std::atomic<Clock::time_point> last{Clock::now()};
-    std::atomic<bool> running{true};
+    std::atomic<bool> running{true}, tripped{false};
     std::thread thread;
-    explicit WatchThread(CoreMotion& core) : thread([this, &core] {
-        while (running) {
-            if (Clock::now() - last.load() > std::chrono::milliseconds(silence_ms)) {
-                core.motion->Stop(0);
-                return;
+    explicit WatchThread(const std::string& sdk) {
+        connect(api, sdk);
+        last = Clock::now();
+        thread = std::thread([this] {
+            while (running) {
+                if (Clock::now() - last.load() > std::chrono::milliseconds(silence_ms)) {
+                    tripped = true;
+                    stop_now(core);
+                    return;
+                }
+                std::this_thread::sleep_for(5ms);
             }
-            std::this_thread::sleep_for(5ms);
-        }
-    }) {}
-    ~WatchThread() { running = false; thread.join(); }
-    void alive() { last = Clock::now(); }
+        });
+    }
+    ~WatchThread() { running = false; thread.join(); api.CloseDevice(); }
+    // Called on every pass of the main loop, before any motion command.
+    void beat() {
+        if (tripped) throw std::runtime_error("The watch thread stopped the axis");
+        last = Clock::now();
+    }
 };
 
 // Guard 2: another process, with its own connection, reads a heartbeat from a pipe.
+// False when nothing arrives in time, or when the pipe closed because the application ended.
+bool beat_arrives(int heartbeat, int wait_ms) {
+    pollfd fd{heartbeat, POLLIN, 0};
+    char buffer[256];
+    int changed;
+    do changed = poll(&fd, 1, wait_ms);
+    while (changed < 0 && errno == EINTR);
+    return changed > 0 && read(heartbeat, buffer, sizeof buffer) > 0;
+}
+
 int monitor(const std::string& sdk, int heartbeat, int ready) {
     WMX3Api api;
     CoreMotion core(&api);
     connect(api, sdk);
+    if (!beat_arrives(heartbeat, -1)) return 1;  // The first beat may take any time: nothing moves yet.
     if (write(ready, "r", 1) != 1) return 1;
-    char buffer[256];
-    while (true) {
-        pollfd fd{heartbeat, POLLIN, 0};
-        const int changed = poll(&fd, 1, silence_ms);           // 0: no heartbeat for 100 ms.
-        if (changed > 0 && read(heartbeat, buffer, sizeof buffer) > 0) continue;
-        core.motion->Stop(0);                                  // Silent, or the pipe closed because the process ended.
-        break;
-    }
-    return api.CloseDevice();
+    while (beat_arrives(heartbeat, silence_ms)) {}
+    stop_now(core);
+    api.CloseDevice();
+    return 0;  // Ending closes the pipe, which tells an application that recovers.
 }
 
-int start_monitor(const std::string& sdk) {
-    int heartbeat[2], ready[2];
-    if (pipe2(heartbeat, O_CLOEXEC) || pipe2(ready, O_CLOEXEC)) throw std::runtime_error("pipe");
-    if (fork() == 0) {
-        fcntl(heartbeat[0], F_SETFD, 0);
-        fcntl(ready[1], F_SETFD, 0);
-        execl("/proc/self/exe", "app_crash", sdk.c_str(), "monitor", std::to_string(heartbeat[0]).c_str(), std::to_string(ready[1]).c_str(), nullptr);
-        _exit(127);
+struct Monitor {
+    pid_t pid;
+    int heartbeat;
+    explicit Monitor(const std::string& sdk) {
+        int beats[2], ready[2];
+        // Close-on-exec: if another process kept the write end, the pipe would not close with the application.
+        // Non-blocking: a monitor that no longer reads must not block the main loop.
+        if (pipe2(beats, O_CLOEXEC | O_NONBLOCK) || pipe2(ready, O_CLOEXEC)) throw std::runtime_error("pipe");
+        pid = fork();
+        if (pid == 0) {
+            fcntl(beats[0], F_SETFD, 0);
+            fcntl(ready[1], F_SETFD, 0);
+            execl("/proc/self/exe", "app_crash", sdk.c_str(), "monitor", std::to_string(beats[0]).c_str(), std::to_string(ready[1]).c_str(), nullptr);
+            _exit(127);
+        }
+        close(beats[0]);
+        close(ready[1]);
+        heartbeat = beats[1];
+        beat();
+        char byte;
+        const bool answered = read(ready[0], &byte, 1) == 1;
+        close(ready[0]);
+        if (!answered) throw std::runtime_error("The monitor did not start");
     }
-    close(heartbeat[0]);
-    close(ready[1]);
-    char byte;
-    if (read(ready[0], &byte, 1) != 1) throw std::runtime_error("The monitor did not start");
-    close(ready[0]);
-    return heartbeat[1];
-}
+    // Called on every pass of the main loop, before any motion command.
+    void beat() {
+        if (write(heartbeat, "h", 1) != 1) throw std::runtime_error("The monitor is gone");
+    }
+};
 
 // Child process: start the move, then end at position 500.
 int application(const std::string& sdk, const Mode& mode, int report, bool first, bool quit = false, bool spare = false) {
@@ -191,9 +231,11 @@ int application(const std::string& sdk, const Mode& mode, int report, bool first
     if (mode.watchdog) check(api.SetWatchdog(mode.watchdog), "SetWatchdog");
     if (mode.event == "timeout") stop_axis_when_app_is_lost(api, events, 0);
     if (mode.event == "close") stop_axis_when_device_closes(api, events, 0);
-    const int heartbeat = mode.guard == "process" ? start_monitor(sdk) : -1;
+    fcntl(report, F_SETFD, FD_CLOEXEC);
+    std::unique_ptr<Monitor> watcher;
+    if (mode.guard == "process") watcher = std::make_unique<Monitor>(sdk);
     std::unique_ptr<WatchThread> watch;
-    if (mode.guard == "thread") watch = std::make_unique<WatchThread>(core);
+    if (mode.guard == "thread") watch = std::make_unique<WatchThread>(sdk);
     Motion::PosCommand move(0, target, Profile::SetupTrapezoidal(500, 5000, 5000));
     check(core.motion->StartPos(&move), "StartPos");
 
@@ -201,29 +243,44 @@ int application(const std::string& sdk, const Mode& mode, int report, bool first
     int device = 0;
     check(api.GetDeviceID(&device), "GetDeviceID");
     message[0] = device;
+    const auto beat = [&] {
+        if (watch) watch->beat();
+        if (watcher) watcher->beat();
+    };
     const auto main_loop = [&] {
         while (position(core, &message[1]) < end_position) {
-            if (watch) watch->alive();
-            if (heartbeat >= 0 && write(heartbeat, "h", 1) != 1) throw std::runtime_error("The monitor ended");
+            beat();
             std::this_thread::sleep_for(1ms);
         }
         if (write(report, message, sizeof message) != sizeof message) throw std::runtime_error("The recorder ended");
         if (mode.ending == "throw") throw std::runtime_error("Something went wrong");
+        if (mode.ending == "lose-monitor") {
+            kill(watcher->pid, SIGKILL);
+            while (true) {
+                beat();
+                std::this_thread::sleep_for(1ms);
+            }
+        }
+        if (mode.ending == "resume") {
+            std::this_thread::sleep_for(300ms);
+            beat();
+            check(core.motion->StartPos(&move), "StartPos after resuming");  // Must not be reached.
+        }
+        if (mode.ending == "kill") raise(SIGKILL);
+        if (mode.ending == "freeze") raise(SIGSTOP);
+        if (mode.ending == "hang") while (true) pause();
     };
-    if (mode.guard == "catch") {
+    if (!mode.guard.empty()) {
         try {
             main_loop();
-        } catch (const std::exception&) {
-            core.motion->Stop(0);
+        } catch (...) {
+            stop_now(core);
             core.motion->Wait(0);
             return 1;
         }
     }
     main_loop();
 
-    if (mode.ending == "kill") raise(SIGKILL);
-    if (mode.ending == "freeze") raise(SIGSTOP);
-    if (mode.ending == "hang") while (true) pause();
     check(api.CloseDevice(), "CloseDevice");
     return 0;
 }
@@ -248,10 +305,9 @@ struct Child {
         if (pid <= 0) return;
         kill(pid, SIGKILL);
         waitpid(pid, nullptr, 0);
-        close(report);
         pid = 0;
     }
-    ~Child() { end(); }
+    ~Child() { end(); close(report); }
 };
 
 void move_home(CoreMotion& core) {
@@ -294,6 +350,11 @@ void record(WMX3Api& api, CoreMotion& core, EventControl& events, const std::str
     std::thread wait_for_end([&] {
         if (read(child.report, message, sizeof message) != sizeof message) message[0] = -2;
     });
+    struct Joiner {  // Also when recording fails.
+        Child& child;
+        std::thread& thread;
+        ~Joiner() { child.end(); if (thread.joinable()) thread.join(); }
+    } joiner{child, wait_for_end};
     bool moved = false;
     auto still = Clock::now();
     const auto deadline = still + 12s;

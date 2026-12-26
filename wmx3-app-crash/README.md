@@ -32,9 +32,13 @@ The next modes stop the axis from code instead of an engine event. Each uses a l
 | `thread-hang` | a thread of the application watches the main loop | the main thread waits forever |
 | `process-kill` | another process reads a heartbeat from a pipe | `SIGKILL` |
 | `process-hang` | the same process | the main thread waits forever |
+| `process-resume` | the same process | the main thread waits 300 ms, then tries to move again |
+| `monitor-lost` | the application, when its heartbeat cannot be sent | it does not: the monitoring process gets `SIGKILL` |
+
+The application and the monitoring process watch each other. The monitoring process waits for the first heartbeat before it answers that it is ready, and the application moves the axis only after that answer. Once the monitoring process has stopped the axis it ends, so an application that resumes fails to send its next heartbeat and does not command another move. The watching thread and the monitoring process each have their own connection.
 
 ```bash
-./build/app_crash /opt/wmx3 logs catch-throw:1 process-kill:1 thread-hang:1 process-hang:1
+./build/app_crash /opt/wmx3 logs catch-throw:1 process-kill:1 process-hang:1 monitor-lost:1
 /opt/rerun-venv/bin/python to_rrd.py app-crash-stop logs 1 app-crash-stop.rrd
 ```
 

@@ -12,7 +12,7 @@ import rerun.blueprint as rrb
 # case: modes, seconds around the end of the application, positions, show silent_ms
 CASES = {
     "app-crash": (["no-event-kill", "close-event-kill", "timeout-event-kill", "timeout-event-hang"], (-1.2, 3.4), (0, 2100), True),
-    "app-crash-stop": (["catch-throw", "process-kill", "thread-hang", "process-hang"], (-0.1, 0.3), (440, 600), False),
+    "app-crash-stop": (["catch-throw", "process-kill", "process-hang", "monitor-lost"], (-0.1, 0.3), (440, 600), False),
 }
 
 if len(sys.argv) != 5 or sys.argv[1] not in CASES:
