@@ -1,0 +1,5 @@
+(require :asdf)
+(asdf:load-system :wmx3c)
+(wmx3c:with-device (d (first (uiop:command-line-arguments)))
+  (multiple-value-bind (engine axes) (wmx3c:status d 0)
+    (format t "~&Engine ~S~%Axis 0 ~S~%" engine (first axes))))

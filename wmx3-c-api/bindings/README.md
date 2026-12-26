@@ -11,6 +11,7 @@
 | [zig/](zig/README.md) | 実装済み | Zig 0.14.1、@cImport |
 | [go/](go/README.md) | 実装済み | Go 1.20 以上、cgo |
 | [blood/](blood/README.md) | 実装済み | Blood 0.0.23、extern service、Linux x86-64 |
+| [lisp/](lisp/README.md) | 実装済み | Common Lisp、SBCL、CFFI |
 
 ## 言語ごとの設計とレビュー
 
@@ -26,6 +27,7 @@
 | [C#](dotnet/Wmx3c/Device.cs) | `using`、`Span<T>`、例外 | Windows x64 での動作確認 |
 | [F#](dotnet/Wmx3c.FSharp/Api.fs) | `use`、`Result`、判別共用体、`seq` | Windows x64 での動作確認 |
 | [Blood](blood/device.blood) | linear、型付きエラー、範囲制約、読み取り専用サービス | 記録や通信の寿命も型で表現できるか検討する |
+| [Common Lisp](lisp/api.lisp) | スコープ管理マクロ、コンディション、多値 | ログ取得時のメモリ割り当てを計測する |
 
 ## 言語を追加するとき
 
