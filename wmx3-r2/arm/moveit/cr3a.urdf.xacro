@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<!-- The bare arm, without the table and the gripper of the original model. -->
+<robot name="cr3a" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:include filename="$(find movensys_manipulator_description)/urdf/dobot_cr3a/dobot_cr3a.xacro"/>
+  <xacro:dobot_cr3a joint_vel="2.0" joint_effort="100.0"/>
+</robot>

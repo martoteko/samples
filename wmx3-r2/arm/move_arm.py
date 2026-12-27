@@ -26,9 +26,6 @@ ACTION = '/movensys_manipulator_arm_controller/follow_joint_trajectory'
 READY = np.radians([0, 0, -90, 0, 90, 0])  # The tool points down.
 A, B = np.array([0.33, 0.25, 0.25]), np.array([0.33, -0.30, 0.25])  # Flange positions [m].
 
-line_points, joint_points, duration = [
-    kind(text) for kind, text in zip((int, int, float), sys.argv[1:] + ['31', '3', '3'][len(sys.argv) - 1:])]
-
 rclpy.init()
 node = Node('move_arm')
 client = ActionClient(node, FollowJointTrajectory, ACTION)
@@ -85,9 +82,12 @@ def in_a_line(goal, seconds=3.0, count=31):
     send(points)
 
 
-client.wait_for_server()
-down = flange(READY)[1]
-by_joints(solve(A, down, READY))
-by_joints(solve(B, down, READY), duration, joint_points)
-in_a_line(A, duration, line_points)
-by_joints(np.zeros(6))
+if __name__ == '__main__':
+    line_points, joint_points, duration = [
+        kind(text) for kind, text in zip((int, int, float), sys.argv[1:] + ['31', '3', '3'][len(sys.argv) - 1:])]
+    client.wait_for_server()
+    down = flange(READY)[1]
+    by_joints(solve(A, down, READY))
+    by_joints(solve(B, down, READY), duration, joint_points)
+    in_a_line(A, duration, line_points)
+    by_joints(np.zeros(6))

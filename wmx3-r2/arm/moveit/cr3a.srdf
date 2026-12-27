@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<!-- Collisions are ignored only between neighbors, which always touch at the joint. -->
+<robot name="cr3a">
+  <group name="arm">
+    <chain base_link="Link0" tip_link="Link6"/>
+  </group>
+  <disable_collisions link1="Link0" link2="Link1" reason="Adjacent"/>
+  <disable_collisions link1="Link1" link2="Link2" reason="Adjacent"/>
+  <disable_collisions link1="Link2" link2="Link3" reason="Adjacent"/>
+  <disable_collisions link1="Link3" link2="Link4" reason="Adjacent"/>
+  <disable_collisions link1="Link4" link2="Link5" reason="Adjacent"/>
+  <disable_collisions link1="Link5" link2="Link6" reason="Adjacent"/>
+</robot>

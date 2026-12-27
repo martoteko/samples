@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has seven experiments: a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has eight experiments: the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -115,6 +115,37 @@ ros2 run wmx_r2_observe record_cycles cycles-31.csv    # then: python3 arm/move_
 ```
 
 With 3 points the acceleration jumps from 0 to 0.94 rad/s² when the move starts, and back when it ends. With 31 points it starts and ends near 0. At `31 31 1.5`, half the time, the joints reach 5.9 rad/s² and WMX R2 reports no error.
+
+## Around a box with MoveIt 2
+
+`arm/avoid_box.py` puts a box between A and B. The arm first repeats the straight line, which goes through the box, and then returns around it on a trajectory from MoveIt 2. **Simulation only.**
+
+Install MoveIt 2 (we used 2.12.4) and build the model of the arm:
+
+```bash
+sudo apt install ros-jazzy-moveit-ros-move-group ros-jazzy-moveit-planners-ompl ros-jazzy-moveit-kinematics ros-jazzy-moveit-simple-controller-manager ros-jazzy-xacro
+git clone https://github.com/movensys/movensys-manipulator
+ln -s "$PWD/movensys-manipulator/movensys_manipulator_description" ~/ws/src/
+cd ~/ws && colcon build --packages-select movensys_manipulator_description
+```
+
+Start `./launch.sh arm`, then each of these in its own terminal after `source env.sh`:
+
+```bash
+ros2 launch arm/moveit/moveit.launch.py
+python3 arm/record_joints.py box.csv
+python3 arm/avoid_box.py 0.03 0.3
+```
+
+The arguments of `avoid_box.py` are the margin around the box in meters, the seconds to average (0: MoveIt 2 sends its trajectory by itself), and a number of round trips. `python3 arm/avoid_box.py 0 0 5` goes around the box ten times without the straight line.
+
+`box_to_rrd.py` prints the smallest distance to the box in every move, and makes a Rerun recording if you name an RRD file:
+
+```bash
+/opt/rerun-venv/bin/python arm/box_to_rrd.py box.csv movensys-manipulator box.rrd
+```
+
+`arm/moveit/` describes the arm without the table and the gripper of the original model, and checks all pairs of links except neighbors. The path is different in every run. In ten moves each, the smallest distance was 1 to 36 mm with the exact box, 41 to 60 mm with a margin of 30 mm, and at least 32 mm with the margin and averaging.
 
 ## From the command line to a program
 
