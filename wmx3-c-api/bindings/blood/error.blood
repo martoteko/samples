@@ -1,0 +1,36 @@
+namespace wmx3c
+
+@derive(Copy, Eq, Show)
+pub enum WmxError {
+    InvalidArgument
+    InvalidState
+    WaitTimeout
+    IncompatibleAbi
+    Native(i32)
+}
+
+pub fn WmxError.code(e: WmxError) -> i32 {
+    match e {
+        .InvalidArgument => -1,
+        .InvalidState => -3,
+        .WaitTimeout => 65616,
+        .IncompatibleAbi => -2,
+        .Native(n) => n,
+    }
+}
+
+priv fn check(rc: i32) fails { WmxError } {
+    match rc {
+        0 => (),
+        -1 => { fail WmxError.InvalidArgument },
+        -3 => { fail WmxError.InvalidState },
+        65616 => { fail WmxError.WaitTimeout },
+        _ => { fail WmxError.Native(rc) },
+    }
+}
+
+pub fn WmxError.message(e: WmxError, mut buf: [u8]) needs { Native } fails { WmxError } {
+    let n = buf.len()
+    if n == 0 || n > 4294967295u64 { fail WmxError.InvalidArgument }
+    check(Native.error_message(e.code(), mut buf, n.to_u32()))?
+}

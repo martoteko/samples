@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Wmx3c/Wmx3c.csproj" />
+    <Compile Include="Api.fs" />
+  </ItemGroup>
+</Project>

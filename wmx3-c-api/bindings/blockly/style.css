@@ -1,0 +1,39 @@
+* { box-sizing:border-box }
+body { margin:0; height:100dvh; display:flex; flex-direction:column; color:#182c43; font:14px system-ui,sans-serif }
+header,nav,.bar { display:flex; align-items:center; gap:10px }
+header { padding:15px 22px; border-bottom:1px solid #d8e0eb; flex-wrap:wrap }
+h1 { font-size:21px; margin:0 }
+.heading p { margin:3px 0 0; color:#53677e; font-size:13px }
+strong { color:#07695e; background:#def5ed; font-size:12px; padding:5px 10px; border-radius:20px }
+nav,#fit,#copy { margin-left:auto }
+button,select { font:inherit; font-weight:550; cursor:pointer; padding:8px 12px; border:1px solid #ccd6e3; border-radius:7px; background:white; color:inherit }
+button:hover { background:#ebf4fd }
+button:disabled { opacity:.5; cursor:not-allowed }
+#download { background:#08766c; color:white; border-color:transparent }
+#download:hover { background:#065b54 }
+main { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) clamp(330px,34vw,620px) }
+section,aside { display:flex; flex-direction:column; min-height:0; min-width:0 }
+.bar { padding:10px 16px; height:60px; border-bottom:1px solid #dae3eb }
+#workspace,pre { flex:1; min-height:0; position:relative }
+#workspace .blocklyToolboxDiv { background:white; border-right:1px solid #dae3eb; padding-top:14px }
+.blocklyTreeRow { height:38px; padding:7px 14px 7px 4px; margin:4px 0 }
+.blocklyTreeLabel { font:600 14px system-ui,sans-serif }
+aside { background:#122134; color:#d8e9ff }
+aside .bar,aside footer { border-color:#324355 }
+aside button { background:#22374f; border-color:#48607a }
+aside button:hover { background:#304962 }
+#count { color:#9eb5cc; font-size:12px }
+pre { overflow:auto; line-height:1.75; font-size:13px; margin:0; padding:18px; color:#b9e8db }
+footer { padding:12px 16px; border-top:1px solid #dae3eb; color:#53677e; font-size:12px }
+#notice { color:#b9d0e7 }
+#notice.error { color:#ffd6a1; background:#442e23 }
+@media(max-width:850px) {
+  main { grid-template-columns:100%; grid-template-rows:63% 37% }
+  header { padding:9px }
+  h1 { font-size:17px }
+  .heading p { font-size:12px }
+  nav { margin-left:0 }
+  .bar { height:48px; padding:6px; gap:4px }
+  button,select { font-size:12px; padding:7px }
+  section footer { display:none }
+}

@@ -1,0 +1,185 @@
+// Only for a dedicated, idle Simulation engine.
+namespace wmx3c
+
+extern service Delay {
+    fn sleep_us(us: u32) -> i32 = "usleep"
+}
+
+@derive(Show)
+struct Validation { reason: str }
+
+fn restore(d: Device, saved: u8) needs { Native, std.sys.Stdio } {
+    try { d.write_output_byte(0, saved)? } catch { e => std.sys.Stdio.eprintln("restore: $e") }
+}
+
+fn digital_io(d: Device) needs { Native, Delay, std.sys.Stdio } fails { WmxError, Validation } {
+    let input = d.read_input_byte(0)?
+    if (input % 2 != 0) != d.read_input_bit(0, 0)? { fail Validation { reason: "InputMismatch" } }
+    let saved = d.read_output_byte(0)?
+    errdefer restore(d, saved)
+    d.write_output_byte(0, 64)?
+    d.write_output_bit(0, 2, true)?
+    for _ in 0..200 {
+        let _ = Delay.sleep_us(5000)
+        if d.read_output_byte(0)? == 68 && d.read_output_bit(0, 2)? {
+            d.write_output_byte(0, saved)?
+            return
+        }
+    }
+    fail Validation { reason: "OutputMismatch" }
+}
+
+enum Goal { Servo, Home, Jog, Paused, Position(f64) }
+
+fn await_state(d: Device, goal: Goal) -> f64 needs { Native, Delay } fails { WmxError, Validation } {
+    for _ in 0..200 {
+        let _ = Delay.sleep_us(5000)
+        let s = d.axis_status(1)?
+        let ready = match goal {
+            .Servo => s.servo_on != 0 && s.amp_alarm == 0,
+            .Home => s.home_done != 0 && s.home_error == 0 && s.op_state == 0,
+            .Jog => s.command_velocity < 0.0,
+            .Paused => s.motion_paused != 0 && s.command_velocity == 0.0,
+            .Position(p) => s.op_state == 0 && s.command_position > p - 0.000001 && s.command_position < p + 0.000001,
+        }
+        if ready { return s.command_position }
+    }
+    fail Validation { reason: "StatusTimeout" }
+}
+
+fn record(d: Device, profile: Profile) needs { Native, std.sys.Stdio } fails { WmxError, Validation } {
+    d.move_relative(1, 200.0, profile)?
+    let samples: [LogSample; 100] = [LogSample {}; 100]
+    let previous = 0i64
+    let total = 0u64
+    let phase = LogPhase.Wait
+    let waits = 0u32
+    for _ in 0..25000 {
+        match phase {
+            .Wait => {
+                if waits >= 250 { fail Validation { reason: "LogTimeout" } }
+                waits += 1
+                let idle = try { d.wait(1, 20)?; true } catch {
+                    WmxError.WaitTimeout => false,
+                    _ => ?,
+                }
+                phase = LogPhase.after_wait(idle)
+            },
+            .Stop => { d.log_stop()?; phase = .Drain },
+            .Poll | .Drain => {
+                let batch = d.log_read(mut samples)?
+                if batch.overflow { fail Validation { reason: "Overflow" } }
+                for i in 0..batch.count {
+                    let cycle = samples[i].cycle
+                    if total != 0 && cycle != previous + 1 { fail Validation { reason: "MissingCycle" } }
+                    previous = cycle
+                    total += 1
+                }
+                phase = phase.after_read(batch.count == 0)
+            },
+            .Done => {
+                if total == 0 { fail Validation { reason: "EmptyLog" } }
+                std.sys.Stdio.eprintln("$total consecutive samples")
+                return
+            },
+        }
+    }
+    fail Validation { reason: "LogTimeout" }
+}
+
+fn release_log(d: Device) needs { Native, std.sys.Stdio } {
+    try { d.log_close()? } catch { e => std.sys.Stdio.eprintln("log_close: $e") }
+}
+
+fn logged_move(d: Device, p: Profile) needs { Native, std.sys.Stdio } fails { WmxError, Validation } {
+    d.log_start(0, 1)?
+    {
+        errdefer release_log(d)
+        record(d, p)?
+    }
+    d.log_close()?
+}
+
+fn stop_axis(d: Device) needs { Native, std.sys.Stdio } {
+    try { d.stop(1)? } catch { e => std.sys.Stdio.eprintln("stop: $e") }
+    try { d.wait(1, 5000)? } catch { e => std.sys.Stdio.eprintln("wait: $e") }
+    try { d.set_servo(1, false, 5000)? } catch { e => std.sys.Stdio.eprintln("servo off: $e") }
+}
+
+fn motion(d: Device) needs { Native, Delay, std.sys.Stdio } fails { WmxError, Validation } {
+    errdefer stop_axis(d)
+    d.clear_axis_alarm(1)?
+    d.clear_amp_alarm(1)?
+    d.set_servo(1, true, 5000)?
+    let _ = await_state(d, .Servo)?
+    d.home(1)?
+    d.wait(1, 5000)?
+    let start = await_state(d, .Home)?
+    let p = Profile { velocity: 1000.0, acceleration: 10000.0, deceleration: 10000.0 }
+    logged_move(d, p)?
+    let _ = await_state(d, .Position(start + 200.0))?
+    d.jog(1, Profile { velocity: -200.0, ..p })?
+    let _ = await_state(d, .Jog)?
+    d.stop(1)?
+    d.wait(1, 5000)?
+    d.move_absolute(1, start, p)?
+    let _ = Delay.sleep_us(5000)
+    d.pause(1)?
+    let _ = await_state(d, .Paused)?
+    d.resume(1)?
+    d.wait(1, 5000)?
+    let _ = await_state(d, .Position(start))?
+    d.set_servo(1, false, 5000)?
+}
+
+fn stop_link(d: Device) needs { Native, std.sys.Stdio } {
+    try { d.stop_communication(5000)? } catch { e => std.sys.Stdio.eprintln("stop communication: $e") }
+}
+
+fn exercise(d: Device) needs { Native, Delay, std.sys.Stdio } fails { WmxError, Validation } {
+    let axes: [AxisStatus; 2] = [AxisStatus {}; 2]
+    let ids = [1u32, 0u32]
+    if d.status(ids, mut axes)?.engine_state == 2 { fail Validation { reason: "AlreadyCommunicating" } }
+    {
+        // Even a timed-out start can take effect.
+        errdefer stop_link(d)
+        d.start_communication(5000)?
+        let s = d.status(ids, mut axes)?
+        if s.engine_state != 2 || s.emergency_stop != 0 || axes[0].servo_on != 0 || axes[0].op_state != 0 {
+            fail Validation { reason: "UnexpectedState" }
+        }
+        digital_io(d)?
+        motion(d)?
+    }
+    d.stop_communication(5000)?
+}
+
+fn run_simulation(path: std.ffi.CStr) needs { Native, Delay, std.sys.Stdio } fails { WmxError, Validation } {
+    let buf: [u8; 256] = [0u8; 256]
+    WmxError.WaitTimeout.message(mut buf)?
+    if buf[0] == 0 { fail Validation { reason: "MissingMessage" } }
+    let d = Device.open(path)?
+    {
+        errdefer close_quiet(move d)
+        exercise(d)?
+    }
+    close(move d)?
+}
+
+namespace wmx3c.all_apis
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { wmx3c.Native, wmx3c.Delay, std.sys.SystemEnv, std.mem.Arena } {
+        let args = std.os.args()
+        if args.len() != 1 { return 2 }
+        let path = try { std.ffi.CStr.from_str(args[0])? } catch { std.Malformed { .. } => { return 2 } }
+        try {
+            wmx3c.run_simulation(path)?
+            std.sys.Stdio.eprintln("PASS")
+            0
+        } catch {
+            wmx3c.Validation { reason } => { std.sys.Stdio.eprintln("$reason"); 1 },
+            e => { std.sys.Stdio.eprintln("$e"); 1 },
+        }
+    }
+}

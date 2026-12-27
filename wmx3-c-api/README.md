@@ -38,6 +38,37 @@ ctest --test-dir build -C Release --output-on-failure
 
 `build\Release` に `wmx3c.dll` とインポートライブラリ `wmx3c.lib` を生成し、SDK の `IMDll.dll` をコピーします。実行時には両方の DLL を検索可能な場所に置きます。
 
+## 全 API を試すサンプル
+
+[examples/all_apis.c](examples/all_apis.c) は ABI v1 の全 29 関数を呼びます。通常のビルドでコンパイルとリンクを確認できます。CMake は公開ヘッダーの関数名とサンプルの呼び出し箇所を文字列で照合し、漏れがあれば関数名を表示して構成を停止します。
+
+```bash
+cmake --build build --config Release --target wmx3c_all_apis
+```
+
+実行には、通信停止中の専用 Simulation を使ってください。既定の原点復帰設定で軸 0 と 1 を用意し、軸 1 のサーボは OFF にします。出力バイト 0 とログチャンネル 0 を使用します。原点復帰により軸 1 の座標と原点復帰状態が変わります。
+
+```bash
+./build/wmx3c_all_apis "$WMX3_ROOT"
+```
+
+```powershell
+.\build\Release\wmx3c_all_apis.exe $env:WMX3_ROOT
+```
+
+Linux の非 root 環境では `../wmx3-single-axis/run-unprivileged.sh ./build/wmx3c_all_apis "$WMX3_ROOT"` で実行できます。
+
+### 各言語で再現する手順
+
+各バインディングの `examples/all_apis` でも以下の順に実行します。処理時間によってログ件数は変わるため、連続性と最終位置を比較します。
+
+1. ABI 番号と待機タイムアウトのエラー文字列を取得し、Simulation に接続します。既存の通信があれば終了します。
+2. 通信を開始し、軸 1 と 0 の状態をまとめて取得します。入力のビットとバイトを照合し、出力に 0x40 を書き、ビット 2 を立てて 0x44 を確認し、元の値に戻します。
+3. 軸とアンプのアラーム解除を呼び、サーボ ON、原点復帰の順に進みます。原点復帰完了とエラーの有無を確認します。
+4. ログを開始し、相対移動 +200 を指令します。20 ms ずつ待機しながらログを読み、停止後に残りを回収します。オーバーフローと周期の欠落がなく、目標位置に到達したことを確認します。
+5. 負方向にジョグして減速停止し、原点復帰後の位置へ絶対移動します。途中で一時停止と再開を行い、Idle と指令位置を確認します。
+6. サーボ OFF、通信停止、デバイス解放まで成功すると `PASS` を表示して終了コード 0 を返します。失敗時は後処理を試み、非ゼロで終了します。
+
 ## C から使う
 
 通信やサーボ状態を変えずに指令位置とフィードバック位置を取得します。位置 0 と読み取り失敗は戻り値で区別できます。
@@ -139,14 +170,12 @@ do {
 - 公開型は固定幅整数、`double`、ポインター、自然アラインメントの構造体です。Rust では `#[repr(C)]` を使います。x64 で `wmx3c_profile` と `wmx3c_status` は各 24 バイト、`wmx3c_axis_status` は 96 バイト、`wmx3c_log_sample` は 48 バイトです。配列・文字列・構造体の領域は呼び出し側が用意し、関数が戻るまで有効に保ちます。
 - バージョン取得以外は `int32_t` で 0 が成功、正数が WMX3 の元のエラーコード、負数がラッパーのエラーです。出力値は成功時だけ読みます。`wmx3c_error_message` は接続前でも使えます。バッファには終端 NUL を含めて 256 バイトを確保してください。
 
-## 言語別ラッパーの進め方
+## 言語別ラッパー
 
-各言語のラッパーは共通の `wmx3c` 共有ライブラリにリンクします。関数宣言と構造体レイアウトは [wmx3c.h](include/wmx3c.h) に合わせ、ライブラリのロード時に ABI バージョンを確認します。WMX3 のエラーコードは、各言語で扱いやすいエラー型に変換しながら保持します。
+[共通の構成と追加手順](bindings/README.md) に従い、言語ごとに独立したパッケージを置きます。
+[Rust クレート](bindings/rust/README.md)、[Python モジュール](bindings/python/README.md)、[Zig モジュール](bindings/zig/README.md)、[C#・F#](bindings/dotnet/README.md)、[Common Lisp](bindings/lisp/README.md)、[なでしこ3](bindings/nadesiko/README.md)、[Ada / SPARK](bindings/ada/README.md)、[Pharo Smalltalk](bindings/pharo/README.md)、[Go パッケージ](bindings/go/README.md)、[Blood パッケージ](bindings/blood/README.md) と [Lua 5.4 モジュール](bindings/lua/README.md) は ABI v1 の全 29 関数に対応しています。以下の単体の Rust 例では FFI の宣言と呼び出しを直接確認できます。
 
-1. **Rust** では [状態取得の例](examples/status.rs) を出発点に、FFI 宣言と安全な `Device` 型を分けます。`Device` は開いたスレッドに限定し、`Drop` による解放と、終了エラーを取得できる明示的な `close` を用意します。まず接続・状態取得・切断を Simulation で通し、次に軸制御、I/O、ログへ広げます。
-2. **Python と C#** でも同じ状態取得から始めます。Python は `ctypes`、C# は P/Invoke で型と呼び出し規約を定義します。どちらも開いたスレッドで明示的に閉じる API にします。
-
-ラッパーを追加するときは、このディレクトリの下に `bindings/rust/`、`bindings/python/`、`bindings/dotnet/` のように言語ごとに置きます。各ラッパーの最初のテストは ABI バージョンと型の配置の確認、Simulation での位置取得と切断を共通にします。既存の Rust や Rerun サンプルの移行は、Rust ラッパーで必要な API がそろった段階で進めます。
+[Blockly エディタ](bindings/blockly/README.md) では日本語ブロックから Python のコードを生成し、全29関数の動作確認ができます。
 
 ## 実行例とテスト
 
@@ -171,4 +200,19 @@ Linux の非 root 環境での検証には、リポジトリの [Simulation 専�
 ```bash
 ../wmx3-single-axis/run-unprivileged.sh ./build/status "$WMX3_ROOT"
 ../wmx3-single-axis/run-unprivileged.sh ./build/tests/wmx3c_simulation "$WMX3_ROOT"
+```
+
+### 言語別の記事で共有する比較用の波形
+
+Linux でビルド後、専用の停止中の Simulation で実行します。軸1と出力バイト0を変更します。
+`WMX3C_TRACE_CSV` を付けると、相対移動中のメモリログを作業ディレクトリの新規ファイル `relative.csv` に書きます。
+変換には rerun-sdk==0.47.0 を使います。実行に成功し、PASS が出た場合のみ変換します。
+
+```sh
+export WMX3_ROOT=/opt/wmx3
+export LD_LIBRARY_PATH="$PWD/build:$WMX3_ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+cc -DWMX3C_TRACE_CSV -Iinclude examples/all_apis.c -Lbuild -lwmx3c -lm -o build/trace
+../wmx3-single-axis/run-unprivileged.sh ./build/trace "$WMX3_ROOT" > build/trace.txt &&
+  grep -qx PASS build/trace.txt &&
+  python3 examples/to_rrd.py relative.csv build/relative.rrd
 ```

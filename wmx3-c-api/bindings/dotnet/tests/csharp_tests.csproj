@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../../include/wmx3c.h" Link="wmx3c.h" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../Wmx3c/Wmx3c.csproj" />
+  </ItemGroup>
+</Project>

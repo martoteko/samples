@@ -1,0 +1,33 @@
+namespace wmx3c
+
+pub fn Device.read_input_bit(d: Device, address: u32, bit: Bit) -> bool needs { Native } fails { WmxError } {
+    let out = 0u8
+    check(Native.read_input_bit(d.raw, address, bit, mut out))?
+    out != 0
+}
+
+pub fn Device.read_output_bit(d: Device, address: u32, bit: Bit) -> bool needs { Native } fails { WmxError } {
+    let out = 0u8
+    check(Native.read_output_bit(d.raw, address, bit, mut out))?
+    out != 0
+}
+
+pub fn Device.write_output_bit(d: Device, address: u32, bit: Bit, value: bool) needs { Native } fails { WmxError } {
+    check(Native.write_output_bit(d.raw, address, bit, if value { 1u8 } else { 0u8 }))?
+}
+
+pub fn Device.read_input_byte(d: Device, address: u32) -> u8 needs { Native } fails { WmxError } {
+    let out = 0u8
+    check(Native.read_input_byte(d.raw, address, mut out))?
+    out
+}
+
+pub fn Device.read_output_byte(d: Device, address: u32) -> u8 needs { Native } fails { WmxError } {
+    let out = 0u8
+    check(Native.read_output_byte(d.raw, address, mut out))?
+    out
+}
+
+pub fn Device.write_output_byte(d: Device, address: u32, value: u8) needs { Native } fails { WmxError } {
+    check(Native.write_output_byte(d.raw, address, value))?
+}

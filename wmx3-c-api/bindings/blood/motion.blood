@@ -1,0 +1,53 @@
+namespace wmx3c
+
+pub fn Device.start_communication(d: Device, timeout_ms: TimeoutMs) needs { Native } fails { WmxError } {
+    check(Native.start_communication(d.raw, timeout_ms))?
+}
+
+pub fn Device.stop_communication(d: Device, timeout_ms: TimeoutMs) needs { Native } fails { WmxError } {
+    check(Native.stop_communication(d.raw, timeout_ms))?
+}
+
+pub fn Device.set_servo(d: Device, axis: u32, on: bool, timeout_ms: TimeoutMs) needs { Native } fails { WmxError } {
+    check(Native.set_servo(d.raw, axis, if on { 1u32 } else { 0u32 }, timeout_ms))?
+}
+
+pub fn Device.clear_axis_alarm(d: Device, axis: u32) needs { Native } fails { WmxError } {
+    check(Native.clear_axis_alarm(d.raw, axis))?
+}
+
+pub fn Device.clear_amp_alarm(d: Device, axis: u32) needs { Native } fails { WmxError } {
+    check(Native.clear_amp_alarm(d.raw, axis))?
+}
+
+pub fn Device.home(d: Device, axis: u32) needs { Native } fails { WmxError } {
+    check(Native.home(d.raw, axis))?
+}
+
+pub fn Device.move_absolute(d: Device, axis: u32, target: f64, profile: Profile) needs { Native } fails { WmxError } {
+    check(Native.move_absolute(d.raw, axis, target, profile))?
+}
+
+pub fn Device.move_relative(d: Device, axis: u32, distance: f64, profile: Profile) needs { Native } fails { WmxError } {
+    check(Native.move_relative(d.raw, axis, distance, profile))?
+}
+
+pub fn Device.jog(d: Device, axis: u32, profile: Profile) needs { Native } fails { WmxError } {
+    check(Native.jog(d.raw, axis, profile))?
+}
+
+pub fn Device.pause(d: Device, axis: u32) needs { Native } fails { WmxError } {
+    check(Native.pause(d.raw, axis))?
+}
+
+pub fn Device.resume(d: Device, axis: u32) needs { Native } fails { WmxError } {
+    check(Native.resume(d.raw, axis))?
+}
+
+pub fn Device.stop(d: Device, axis: u32) needs { Native } fails { WmxError } {
+    check(Native.stop(d.raw, axis))?
+}
+
+pub fn Device.wait(d: Device, axis: u32, timeout_ms: TimeoutMs) needs { Native } fails { WmxError } {
+    check(Native.wait(d.raw, axis, timeout_ms))?
+}

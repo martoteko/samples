@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>モーション制御のブロック教材（非公式サンプル）</title>
+<link rel="stylesheet" href="style.css">
+<header>
+  <div class="heading">
+    <h1>モーション制御のブロック教材</h1>
+    <p>非公式サンプル · Movensys の公式アプリではありません</p>
+  </div>
+  <strong>Simulation 専用</strong>
+  <nav>
+    <button id="load">開く</button><input id="file" type="file" accept=".json" hidden>
+    <button id="save">JSON 保存</button>
+    <button id="download">Python を保存 ↓</button>
+  </nav>
+</header>
+<main>
+  <section>
+    <div class="bar">
+      <select aria-label="サンプル" id="sample">
+        <option value="motion">軸の移動</option><option value="status">状態取得</option>
+        <option value="all_apis">全 API の確認</option>
+      </select>
+      <button id="reset">例を読み込む</button>
+      <button id="fit">全体を表示</button>
+    </div>
+    <div id="workspace"></div>
+    <footer>左のカテゴリからブロックをドラッグして、枠の中につなぎます。</footer>
+  </section>
+  <aside>
+    <div class="bar"><b>Python</b><span id="count"></span><button id="copy">コピー</button></div>
+    <pre id="code" tabindex="0"></pre>
+    <footer id="notice" role="status"></footer>
+  </aside>
+</main>
+<script src="node_modules/blockly/blockly_compressed.js"></script>
+<script src="node_modules/blockly/msg/ja.js"></script>
+<script type="module" src="editor.js"></script>
+</html>

@@ -1,0 +1,17 @@
+namespace wmx3c
+
+fn read_axis(path: str) -> AxisStatus needs { Feedback } fails { WmxError } {
+    Feedback.snapshot(path, 0)?
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { Native, Feedback.Live, std.sys.SystemEnv } {
+        let args = std.os.args()
+        if args.len() != 1 { return 2 }
+        try {
+            let s = read_axis(args[0])?
+            std.sys.Stdio.eprintln("axis 0 command=${s.command_position} actual=${s.actual_position}")
+            0
+        } catch { e => { std.sys.Stdio.eprintln("$e"); 1 } }
+    }
+}
