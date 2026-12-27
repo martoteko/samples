@@ -12,6 +12,7 @@ import rerun.blueprint as rrb
 
 # case: modes, event at t = 0, seconds to show, position range (None: no position plot), velocity range
 CASES = {
+    "r2-about-ros2": (["terminal-pos", "api-one"], None, (-0.1, 1.3), (-50, 1050), (-50, 1100)),
     "r2-axes-service": (["service-pos", "api-pos"], None, (-0.02, 0.15), (-5, 105), (-50, 1100)),
     "r2-cmd-vel-stamp": (["stamp-now", "stamp-zero", "stamp-ahead-1000", "stamp-ahead-3000", "stamp-behind-220", "stamp-behind-500"],
                          "last message", (-2.2, 4.4), None, (-0.3, 5.3)),

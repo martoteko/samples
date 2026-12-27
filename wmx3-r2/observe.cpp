@@ -237,6 +237,22 @@ void api_move(Session& s) {
     check(s.core.motion->StartPos(axis_count, moves), "StartPos");
 }
 
+// The same move as terminal-pos, from this program.
+void api_move_one(Session& s) {
+    Motion::PosCommand move(0, axis_target, Profile::SetupTrapezoidal(axis_speed, axis_accel, axis_accel));
+    s.note("StartPos called");
+    check(s.core.motion->StartPos(&move), "StartPos");
+}
+
+// Send nothing. Wait for a move that somebody else starts, for example with "ros2 service call".
+void wait_for_terminal(Session& s) {
+    std::cout << "  recording, move axis 0 from another terminal within 60 seconds" << std::endl;
+    for (const auto deadline = Clock::now() + 60s; Clock::now() < deadline; std::this_thread::sleep_for(1ms)) {
+        if (s.status().axesStatus[0].velocityCmd != 0) return;
+    }
+    throw std::runtime_error("Axis 0 did not move");
+}
+
 // Interrupt goal 1 by switching the servos off, return to 0 and send the same goal again.
 void next_goals(Session& s, bool stop_first) {
     Arm arm(s);
@@ -282,6 +298,8 @@ constexpr double midway = 0.5;
 const std::map<std::string, Mode> modes = {
     {"service-pos", {axes_home, service_move}},
     {"api-pos", {axes_home, api_move}},
+    {"api-one", {axes_home, api_move_one}},
+    {"terminal-pos", {axes_home, wait_for_terminal}},
     {"stamp-now", wheels(true, 0)},
     {"stamp-zero", wheels(false, 0)},
     {"stamp-ahead-1000", wheels(true, 1000)},

@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has five experiments: a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has six experiments: a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -55,6 +55,7 @@ ros2 run wmx_r2_observe observe logs 1 goal-complete goal-stopped
 | Launch | Modes | What is compared |
 | --- | --- | --- |
 | `general` | `service-pos` `api-pos` | `/wmx/axes/start_pos` for two axes, and one `StartPos` call for two axes |
+| `general` | `terminal-pos` `api-one` | a move of axis 0 that you send from another terminal, and the same move with one `StartPos` call |
 | `diff` | `stamp-now` `stamp-zero` `stamp-ahead-1000` `stamp-ahead-3000` `stamp-behind-220` `stamp-behind-500` | the header stamp of `/cmd_vel_safe`, shifted by the number of milliseconds; the publisher falls silent after two seconds |
 | `diff` | `stop-message` | a zero velocity as the last message |
 | `arm` | `first-current` `first-missing` `first-stale` `first-fresh` | the first point of the trajectory |
@@ -64,6 +65,16 @@ ros2 run wmx_r2_observe observe logs 1 goal-complete goal-stopped
 | `arm` | `goal-second` | a second goal sent halfway through the first |
 | `arm` | `next-after-stop` `next-after-servo-off` | the same goal again after a servo-off, with and without a stop before it |
 
+`terminal-pos` sends nothing. It waits up to 60 seconds for you to move axis 0:
+
+```bash
+source env.sh
+ros2 service call /wmx/axes/start_pos wmx_r2_message/srv/StartAxesPose \
+  "{axis: [0], target: [1000.0], velocity: [1000.0], acc: [10000.0], dec: [10000.0]}"
+```
+
+`send_goal.sh` sends a trajectory from the command line while `arm` is running: `./send_goal.sh 0.0 0.5 1.0` moves joint1 from 0 to 1 rad in four seconds. The first number has to be the current position. Ctrl+C cancels the goal.
+
 **Restart the launch file after `goal-servo-off` and `next-after-servo-off`.** They leave the engine in a state where a spline command no longer moves the axes.
 
 ## Plots
@@ -72,7 +83,7 @@ ros2 run wmx_r2_observe observe logs 1 goal-complete goal-stopped
 /opt/rerun-venv/bin/python to_rrd.py r2-goal-stopped logs 1 r2-goal-stopped.rrd
 ```
 
-The cases are `r2-axes-service`, `r2-cmd-vel-stamp`, `r2-trajectory-first-point`, `r2-goal-stopped`, and `r2-servo-off-next-goal`. A command position that is not a number breaks the line in the plot; it is `nan` or `-nan` in the CSV.
+The cases are `r2-about-ros2`, `r2-axes-service`, `r2-cmd-vel-stamp`, `r2-trajectory-first-point`, `r2-goal-stopped`, and `r2-servo-off-next-goal`. A command position that is not a number breaks the line in the plot; it is `nan` or `-nan` in the CSV.
 
 ## CSV columns
 
