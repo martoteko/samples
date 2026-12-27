@@ -1,6 +1,6 @@
 # WMX3 motion catalog in simulation
 
-This C++ sample runs 100 small comparisons of WMX3 motion, interpolation, synchronization, homing, compensation, buffer and event functions, and records every engine cycle. It checks the loaded platform before starting communication and requires Simulation as the only platform.
+This C++ sample runs over 100 small comparisons of WMX3 motion, interpolation, synchronization, homing, compensation, buffer and event functions, and records every engine cycle. It checks the loaded platform before starting communication and requires Simulation as the only platform.
 
 On Windows, use WMX3 3.7.0.0 Windows Edition with Simulation selected, and an x64 Visual Studio Developer PowerShell with the **Desktop development with C++** workload and Windows SDK installed. Stop any existing WMX3 communication session before running the sample.
 
@@ -58,11 +58,12 @@ Some modes react to the motion from the application, so their exact cycles depen
 - `multi_axis.cpp`: triggers from another axis, interpolation, synchronization and E-CAM.
 - `engine.cpp`: PVT and PT, API buffer, events and planned velocity override.
 - `profiles.cpp`: overtravel prevention, end velocity, profile types and separate soft limits.
-- `coordinates.cpp`: position values, single-turn axes, gear ratio, polarity, homing and compensation. Home and limit switches are simulated through `SimuApi`.
+- `coordinates.cpp`: position values, single-turn axes, gear ratio, polarity, homing and compensation. Home and limit switches are simulated through `SimuApi`. The `homedog-*` modes turn the switch on between positions 100 and 300 from the application, about a cycle late. `homedog-hsoff-limited`, which limits the reverse distance to 50, has no Rerun case.
 - `paths.cpp`: splines, helical, circular and path interpolation, and the output bit mask.
 - `sync_cyclic.cpp`: sync groups, E-CAM and the cyclic buffer.
 - `events_buffers.cpp`: software touch probe, PSO, events and API buffer channels.
 - `slowdown.cpp`: motion slowdown factor. In the stop modes, `waitN` is the number of cycles between the position advancing to 500 and the call. `slowfactor-stop-4-wait0`, `-wait2`, `-wait3`, the `slowfactor-quickstop-*` modes and `slowfactor-zero`, which checks that 0 is rejected, have no Rerun case. The call can reach the engine a cycle late, so check the cycle in the CSV.
+- `followups.cpp`: jerk ratio and sine profiles, VT and AT commands, time triggers under a slowdown factor, and a stop bit in user memory. `stopbit-event-2`, `-3` and `stopbit-app-2`, `-3` repeat the first run and have no Rerun case. The bit is set through a second `CreateDevice` connection in the same program.
 - `to_rrd.py`: Rerun conversion.
 
 Before each mode, the harness clears events, buffers and synchronization, restores the axis and system parameters read at startup, turns the servos on and returns axes 0 to 2 to position 0. At exit it also restores the first output byte and the home status, and turns the servos off.
@@ -176,3 +177,9 @@ The CSV holds command and feedback positions, command velocity and both operatio
 | `slowdown-factor` | `slowfactor-1`, `slowfactor-2`, `slowfactor-4` | Does a motion slowdown factor of 2 halve the command velocity? |
 | `slowdown-factor-change` | `slowfactor-change`, `slowfactor-overridevel` | How does a slowdown factor differ from a velocity override during a move? |
 | `slowdown-factor-stop` | `slowfactor-stop-1`, `slowfactor-stop-2-wait0`, `slowfactor-stop-2-wait1`, `slowfactor-stop-4-wait1` | Does a slowed axis still decelerate when it is stopped? |
+| `homing-switch-on` | `homedog-hs-from-off`, `homedog-hs-from-on`, `homedog-hsoff-from-off`, `homedog-hsoff-from-on` | How do HS and HSOff move when homing starts with the home switch on? |
+| `user-memory-stop-bit` | `stopbit-event-1`, `stopbit-app-1`, `stopbit-preset`, `stopbit-guard` | Does a stop bit that stays set also stop the next move? |
+| `vt-at-end` | `vt-return`, `vt-return-zero`, `at-left`, `at-balanced` | Do VT and AT commands decelerate to a stop at the last point? |
+| `jerk-ratio-time` | `jratio-0`, `jratio-50`, `jratio-100`, `jratio-50-acc7500` | Does a higher jerk ratio make the move longer? |
+| `sine-profile` | `sine-trapezoidal`, `sine-sine`, `sine-scurve-avg5000` | How much slower is a sine profile than a trapezoidal one? |
+| `slowdown-time-trigger` | `slowtrig-comptime-1`, `slowtrig-comptime-2`, `slowtrig-remtime-1`, `slowtrig-remtime-2` | Does a slowdown factor stretch the time of a time trigger? |

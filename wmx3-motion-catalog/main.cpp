@@ -45,6 +45,7 @@ void Session::open(const std::filesystem::path& sdk) {
 #else
     const auto directory = sdk.string() + "/";
 #endif
+    engine_directory = directory;
     check(api.CreateDevice(directory.c_str(), DeviceType::DeviceTypeNormal, timeout_ms), "CreateDevice");
     opened_ = true;
     // Refuse to run on anything but the simulation platform.
