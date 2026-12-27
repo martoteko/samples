@@ -73,8 +73,10 @@ static int record_move(wmx3c_device *dev, const wmx3c_profile *profile, double s
     int stopped = 0;
 #ifdef WMX3C_TRACE_CSV
     wmx3c_status state;
+    FILE *trace = fopen("relative.csv", "wx");
+    REQUIRE(trace != NULL);
     TRY(wmx3c_get_status(dev, &state, NULL, 0, NULL));
-    printf("TRACE,cycle,cycle_ms,command_position,actual_position,command_velocity,actual_velocity,op_state,detail_op_state\n");
+    fprintf(trace, "cycle,cycle_ms,command_position,actual_position,command_velocity,actual_velocity,op_state,detail_op_state\n");
 #endif
     TRY(wmx3c_log_start(dev, 0, axis));
     TRY(wmx3c_move_relative(dev, axis, 200, profile));
@@ -94,7 +96,7 @@ static int record_move(wmx3c_device *dev, const wmx3c_profile *profile, double s
                 REQUIRE(!total || samples[i].cycle == last_cycle + 1);
 #ifdef WMX3C_TRACE_CSV
                 const wmx3c_log_sample *s = &samples[i];
-                printf("TRACE,%lld,%.17g,%.17g,%.17g,%.17g,%.17g,%d,%d\n",
+                fprintf(trace, "%lld,%.17g,%.17g,%.17g,%.17g,%.17g,%d,%d\n",
                        (long long)s->cycle, state.cycle_time_ms, s->command_position,
                        s->actual_position, s->command_velocity, s->actual_velocity,
                        (int)s->op_state, (int)s->detail_op_state);
@@ -105,6 +107,9 @@ static int record_move(wmx3c_device *dev, const wmx3c_profile *profile, double s
             REQUIRE(total < 100000);
         } while (count);
     }
+#ifdef WMX3C_TRACE_CSV
+    REQUIRE(fclose(trace) == 0);
+#endif
     REQUIRE(stopped && total > 0);
     TRY(wmx3c_log_close(dev));
     if (at_position(dev, start + 200)) return 1;

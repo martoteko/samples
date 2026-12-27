@@ -205,7 +205,7 @@ Linux の非 root 環境での検証には、リポジトリの [Simulation 専�
 ### 言語別の記事で共有する比較用の波形
 
 Linux でビルド後、専用の停止中の Simulation で実行します。軸1と出力バイト0を変更します。
-`WMX3C_TRACE_CSV` を付けると、相対移動中のメモリログを標準出力に追加します。
+`WMX3C_TRACE_CSV` を付けると、相対移動中のメモリログを作業ディレクトリの新規ファイル `relative.csv` に書きます。
 変換には rerun-sdk==0.47.0 を使います。実行に成功し、PASS が出た場合のみ変換します。
 
 ```sh
@@ -214,6 +214,5 @@ export LD_LIBRARY_PATH="$PWD/build:$WMX3_ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY
 cc -DWMX3C_TRACE_CSV -Iinclude examples/all_apis.c -Lbuild -lwmx3c -lm -o build/trace
 ../wmx3-single-axis/run-unprivileged.sh ./build/trace "$WMX3_ROOT" > build/trace.txt &&
   grep -qx PASS build/trace.txt &&
-  sed -n 's/^TRACE,//p' build/trace.txt > build/relative.csv &&
-  python3 examples/to_rrd.py build/relative.csv build/relative.rrd
+  python3 examples/to_rrd.py relative.csv build/relative.rrd
 ```
