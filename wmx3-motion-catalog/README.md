@@ -32,6 +32,15 @@ The event column records non-destructive latch checks and one final counter read
 python to_rrd.py touch-probe-arm logs touch-probe-arm.rrd
 ```
 
+To check whether an unread capture survives disabling and re-enabling the
+channel, run the control and toggle modes. Both apply rising edges near
+positions 200 and 600 and read the counter once, after both edges.
+
+```powershell
+.\build\motion.exe $sdk logs probe-reenable-control probe-reenable-toggle
+python to_rrd.py touch-probe-reenable logs touch-probe-reenable.rrd
+```
+
 ## Linux
 
 The same source also builds on x86_64 Linux. Install WMX3 and the Rerun environment with [`setup-linux.sh`](../wmx3-single-axis/setup-linux.sh) of the single-axis sample, then run:

@@ -115,6 +115,32 @@ void probe_arm(S& s, bool initially_high, bool new_edge) {
     read_probe(s);
 }
 
+void probe_reenable(S& s, bool toggle) {
+    const auto p = probe(s, Probe::LatchFirst);
+    s.must("StartPos", [&] { return s.start(0, 1000); });
+    s.until_pos(200);
+    p.input(s, true);
+    s.until_pos(300);
+    inspect_probe(s, "first edge");
+    p.input(s, false);
+    s.until_pos(400);
+    if (toggle) {
+        s.must("DisableSoftwareTouchProbe", [&] { return s.events_api.EnableSoftwareTouchProbe(0, false); });
+    }
+    s.until_pos(450);
+    inspect_probe(s, "before reenable");
+    s.until_pos(500);
+    if (toggle) {
+        s.must("EnableSoftwareTouchProbe", [&] { return s.events_api.EnableSoftwareTouchProbe(0, true); });
+    }
+    s.until_pos(550);
+    inspect_probe(s, "before second edge");
+    s.until_pos(600);
+    p.input(s, true);
+    s.until_pos(700);
+    read_probe(s);
+}
+
 // --- PSO ---
 void pso(S& s, unsigned ch, Compare::T type, double from, double to, double interval) {
     EventControl::ComparatorSource source(EventControl::ComparatorSourceType::PosCommand, 0);
@@ -174,6 +200,9 @@ static void add_events_buffers(Catalog& m) {
     m["probe-arm-low"] = {1, [](S& s) { probe_arm(s, false, true); }, true};
     m["probe-arm-high"] = {1, [](S& s) { probe_arm(s, true, false); }, true};
     m["probe-arm-reedge"] = {1, [](S& s) { probe_arm(s, true, true); }, true};
+
+    m["probe-reenable-control"] = {1, [](S& s) { probe_reenable(s, false); }, true};
+    m["probe-reenable-toggle"] = {1, [](S& s) { probe_reenable(s, true); }, true};
 
     // 100 points, 10 apart, all passed at constant speed.
     for (int v : {2000, 9000, 20000}) {
