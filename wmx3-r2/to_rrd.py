@@ -10,12 +10,12 @@ from pathlib import Path
 import rerun as rr
 import rerun.blueprint as rrb
 
-# case: modes, event at t = 0, seconds to show, position range, velocity range
+# case: modes, event at t = 0, seconds to show, position range (None: no position plot), velocity range
 CASES = {
     "r2-axes-service": (["service-pos", "api-pos"], None, (-0.02, 0.15), (-5, 105), (-50, 1100)),
     "r2-cmd-vel-stamp": (["stamp-now", "stamp-zero", "stamp-ahead-1000", "stamp-ahead-3000", "stamp-behind-220", "stamp-behind-500"],
-                         "last message", (-2.2, 4), None, (-0.3, 5.3)),
-    "r2-trajectory-first-point": (["first-fresh", "first-stale", "first-current", "first-missing"], None, (-0.1, 3.2), (-0.05, 1.05), (-0.2, 1.5)),
+                         "last message", (-2.2, 4.4), None, (-0.3, 5.3)),
+    "r2-trajectory-first-point": (["first-fresh", "first-stale", "first-current", "first-missing"], None, (-0.1, 3.2), (-0.05, 1.05), (-0.3, 1.5)),
     "r2-goal-stopped": (["goal-complete", "goal-stopped", "goal-canceled", "goal-servo-off"], "goal sent", (-0.1, 4), (-0.05, 1.05), (-0.1, 1.1)),
     "r2-servo-off-next-goal": (["next-after-stop", "next-after-servo-off"], "goal 1 sent", (-0.1, 7), (-0.05, 1.05), (-2.1, 1.1)),
 }
@@ -44,12 +44,13 @@ with rr.RecordingStream(f"wmx3-{sys.argv[1]}") as stream:
             for axis in (0, 1):
                 for name in ("command", "velocity"):
                     value = float(r[f"axis{axis}_{name}"])
-                    if math.isfinite(value):  # A command that is not a number leaves a gap.
-                        stream.log(f"{mode}/{name}/axis{axis}", rr.Scalars(value))
+                    # A command that is not a number breaks the line.
+                    stream.log(f"{mode}/{name}/axis{axis}", rr.Scalars(value if math.isfinite(value) else math.nan))
         view = lambda name, title, limits: rrb.TimeSeriesView(
-            origin=f"{mode}/{name}", name=title, axis_y=rrb.ScalarAxis(range=limits) if limits else None,
+            origin=f"{mode}/{name}", name=title, axis_y=rrb.ScalarAxis(range=limits),
             axis_x=rrb.TimeAxis(view_range=rr.TimeRange(
                 rr.TimeRangeBoundary.absolute(seconds=times[0]), rr.TimeRangeBoundary.absolute(seconds=times[1]))))
-        columns.append(rrb.Vertical(view("command", f"{mode}: position", positions), view("velocity", f"{mode}: velocity", velocities)))
+        velocity = view("velocity", f"{mode}: velocity", velocities)
+        columns.append(rrb.Vertical(view("command", f"{mode}: position", positions), velocity) if positions else velocity)
     layout = rrb.Horizontal(*columns) if len(columns) < 5 else rrb.Grid(*columns, grid_columns=3)
     stream.send_blueprint(rrb.Blueprint(layout, collapse_panels=True))

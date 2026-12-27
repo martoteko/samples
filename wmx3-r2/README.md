@@ -72,7 +72,7 @@ ros2 run wmx_r2_observe observe logs 1 goal-complete goal-stopped
 /opt/rerun-venv/bin/python to_rrd.py r2-goal-stopped logs 1 r2-goal-stopped.rrd
 ```
 
-The cases are `r2-axes-service`, `r2-cmd-vel-stamp`, `r2-trajectory-first-point`, `r2-goal-stopped`, and `r2-servo-off-next-goal`. A command position that is not a number is left out of the plot; it is `nan` in the CSV.
+The cases are `r2-axes-service`, `r2-cmd-vel-stamp`, `r2-trajectory-first-point`, `r2-goal-stopped`, and `r2-servo-off-next-goal`. A command position that is not a number breaks the line in the plot; it is `nan` or `-nan` in the CSV.
 
 ## CSV columns
 
