@@ -1,0 +1,90 @@
+# WMX R2 (ROS 2) in Simulation
+
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has five experiments: a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+
+It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
+
+## Setup without Docker
+
+Tried on Ubuntu 24.04 (x86_64), a kernel without PREEMPT_RT, WMX3 3.7.0.0, ROS 2 Jazzy, and WMX R2 at commit `ae97abc`.
+
+1. Install WMX3: `sudo ../wmx3-single-axis/setup-linux.sh`
+2. Add the ROS 2 apt source as described in the [ROS 2 documentation](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html), then install the packages:
+
+```bash
+sudo apt-get install -y --no-install-recommends \
+  ros-jazzy-ros-base ros-jazzy-ros2launch ros-jazzy-rmw-cyclonedds-cpp \
+  ros-jazzy-ros2-control ros-jazzy-ros2-controllers ros-jazzy-xacro \
+  ros-jazzy-robot-state-publisher ros-jazzy-joint-state-publisher \
+  ros-jazzy-topic-tools ros-jazzy-ros-testing ros-jazzy-ros2cli-common-extensions \
+  python3-colcon-common-extensions
+```
+
+3. Build a workspace that holds WMX R2 and this directory:
+
+```bash
+mkdir -p ~/ws/src
+git clone https://github.com/movensys/wmx-r2 ~/ws/src/wmx-r2
+git -C ~/ws/src/wmx-r2 checkout ae97abcc2eea1bced7c870d0d37afe61568fa488
+ln -s "$PWD" ~/ws/src/wmx3-r2
+cd ~/ws
+source /opt/ros/jazzy/setup.bash
+colcon build --packages-select wmx_r2_message wmx_r2_package wmx_r2_observe
+```
+
+WMX3 is installed in Simulation by `setup-linux.sh`. The launch files start the engine, so do not start it yourself.
+
+## Run
+
+Start the launch file in one terminal and wait until the nodes report `activate done`:
+
+```bash
+source env.sh
+./launch.sh arm     # or: diff, general
+```
+
+Run the modes in another terminal. The program never overwrites a CSV:
+
+```bash
+source env.sh
+ros2 run wmx_r2_observe observe logs 1 goal-complete goal-stopped
+```
+
+`1` is the run number added to the file name. End the launch file with Ctrl+C and wait until `pgrep wmx3_engine` prints nothing before starting another one. A second launch on top of an engine that is still shutting down gave results that made no sense.
+
+| Launch | Modes | What is compared |
+| --- | --- | --- |
+| `general` | `service-pos` `api-pos` | `/wmx/axes/start_pos` for two axes, and one `StartPos` call for two axes |
+| `diff` | `stamp-now` `stamp-zero` `stamp-ahead-1000` `stamp-ahead-3000` `stamp-behind-220` `stamp-behind-500` | the header stamp of `/cmd_vel_safe`, shifted by the number of milliseconds; the publisher falls silent after two seconds |
+| `diff` | `stop-message` | a zero velocity as the last message |
+| `arm` | `first-current` `first-missing` `first-stale` `first-fresh` | the first point of the trajectory |
+| `arm` | `two-points` `one-point` | trajectories with fewer than three points |
+| `arm` | `goal-complete` `goal-wide` | a goal that runs to the end, with an in-position width of 0.001 and 1000 |
+| `arm` | `goal-stopped` `goal-canceled` `goal-servo-off` | `/wmx/axes/stop`, a cancel request, and servo-off halfway through the goal |
+| `arm` | `goal-second` | a second goal sent halfway through the first |
+| `arm` | `next-after-stop` `next-after-servo-off` | the same goal again after a servo-off, with and without a stop before it |
+
+**Restart the launch file after `goal-servo-off` and `next-after-servo-off`.** They leave the engine in a state where a spline command no longer moves the axes.
+
+## Plots
+
+```bash
+/opt/rerun-venv/bin/python to_rrd.py r2-goal-stopped logs 1 r2-goal-stopped.rrd
+```
+
+The cases are `r2-axes-service`, `r2-cmd-vel-stamp`, `r2-trajectory-first-point`, `r2-goal-stopped`, and `r2-servo-off-next-goal`. A command position that is not a number is left out of the plot; it is `nan` in the CSV.
+
+## CSV columns
+
+`axis0` and `axis1` are the wheels (`diff`), joint1 and joint2 (`arm`), or plain axes (`general`). `command`, `feedback`, and `velocity` are in the user unit of the parameter file: radians for the wheels and the arm. `event` marks the cycle that the program read just before it sent a command or just after it got an answer.
+
+## The same servo-off problem without ROS
+
+`servo_off_spline.cpp` uses only the WMX3 API. It switches the servos off one axis at a time during a spline, switches them on again, and starts another spline.
+
+```bash
+g++ -std=c++17 -Wno-deprecated-declarations -I/opt/wmx3/include servo_off_spline.cpp -o servo_off_spline \
+  -L/opt/wmx3/lib -ladvancedmotionapi -lcoremotionapi -lwmx3api -limdll -pthread -ldl -lrt -Wl,-rpath,/opt/wmx3/lib
+```
+
+In three runs each, `each` left the next spline stuck at its first cycle with 3 and 6 axes, and `each` with 2 axes, `all` with 6 axes, and `stop-first` with 6 axes ran normally. In the ROS runs, and in an earlier version of this program, the command position became NaN instead of staying at the first cycle. We have not found what decides between the two. Either way the axes do not follow the spline.
