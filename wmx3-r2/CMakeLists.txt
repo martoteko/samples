@@ -15,5 +15,12 @@ target_link_directories(observe PRIVATE ${WMX3_SDK_PATH}/lib)
 target_compile_definitions(observe PRIVATE WMX3_SDK_PATH="${WMX3_SDK_PATH}/")
 ament_target_dependencies(observe rclcpp rclcpp_action control_msgs geometry_msgs wmx_r2_message)
 target_link_libraries(observe coremotionapi logapi wmx3api imdll dl rt)
-install(TARGETS observe DESTINATION lib/${PROJECT_NAME})
+
+add_executable(record_cycles arm/record_cycles.cpp)
+target_include_directories(record_cycles PRIVATE ${WMX3_SDK_PATH}/include)
+target_link_directories(record_cycles PRIVATE ${WMX3_SDK_PATH}/lib)
+target_compile_definitions(record_cycles PRIVATE WMX3_SDK_PATH="${WMX3_SDK_PATH}/")
+target_link_libraries(record_cycles coremotionapi logapi wmx3api imdll dl rt)
+
+install(TARGETS observe record_cycles DESTINATION lib/${PROJECT_NAME})
 ament_package()

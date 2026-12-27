@@ -2,7 +2,8 @@
 
 To A, to B by joint angles, back to A in a straight line, and upright again.
 
-Usage: python3 move_arm.py [number of points on the straight line, 31 by default]
+Usage: python3 move_arm.py [points on the straight line] [points by joint angles] [seconds between A and B]
+The defaults are 31, 3 and 3.0.
 
 Start "./launch.sh arm" first. Simulation only: nothing here checks for collisions.
 """
@@ -24,6 +25,9 @@ NAMES = [f'joint{i}' for i in range(1, 7)]
 ACTION = '/movensys_manipulator_arm_controller/follow_joint_trajectory'
 READY = np.radians([0, 0, -90, 0, 90, 0])  # The tool points down.
 A, B = np.array([0.33, 0.25, 0.25]), np.array([0.33, -0.30, 0.25])  # Flange positions [m].
+
+line_points, joint_points, duration = [
+    kind(text) for kind, text in zip((int, int, float), sys.argv[1:] + ['31', '3', '3'][len(sys.argv) - 1:])]
 
 rclpy.init()
 node = Node('move_arm')
@@ -59,10 +63,15 @@ def send(points):
     time.sleep(0.5)
 
 
-def by_joints(goal, seconds=3.0):
-    """Three points: here, halfway, there. WMX3 fills in everything between them."""
+def smooth(t):
+    """From 0 to 1 while t goes from 0 to 1. The speed and the acceleration are 0 at both ends."""
+    return t**3 * (10 - 15 * t + 6 * t * t)
+
+
+def by_joints(goal, seconds=3.0, count=3):
+    """With three points: here, halfway, there. WMX3 fills in everything between them."""
     start = current()
-    send([(0.0, start), (seconds / 2, (start + goal) / 2), (seconds, goal)])
+    send([(t * seconds, start + (goal - start) * smooth(t)) for t in np.linspace(0, 1, count)])
 
 
 def in_a_line(goal, seconds=3.0, count=31):
@@ -71,8 +80,7 @@ def in_a_line(goal, seconds=3.0, count=31):
     start, down, _ = flange(angles)
     points = []
     for t in np.linspace(0, 1, count):
-        s = t**3 * (10 - 15 * t + 6 * t * t)  # Start and stop smoothly.
-        angles = solve(start + (goal - start) * s, down, angles)
+        angles = solve(start + (goal - start) * smooth(t), down, angles)
         points.append((t * seconds, angles))
     send(points)
 
@@ -80,6 +88,6 @@ def in_a_line(goal, seconds=3.0, count=31):
 client.wait_for_server()
 down = flange(READY)[1]
 by_joints(solve(A, down, READY))
-by_joints(solve(B, down, READY))
-in_a_line(A, count=int(sys.argv[1]) if len(sys.argv) > 1 else 31)
+by_joints(solve(B, down, READY), duration, joint_points)
+in_a_line(A, duration, line_points)
 by_joints(np.zeros(6))

@@ -104,6 +104,18 @@ The joint origins and limits in `arm/kinematics.py` come from the same model. No
 
 In three runs, the flange left the straight line by up to 99.7 mm with only the joint angles, and by less than 0.1 mm with 31 calculated points. `python3 arm/move_arm.py 5` uses 5 points on the line instead of 31. In three runs each, 3, 5, 7 and 11 points left the line by up to 11.0, 4.4, 1.1 and 0.15 mm, and 31 and 61 points by less than 0.01 mm.
 
+### Smoothness
+
+The second and third arguments of `move_arm.py` are the number of points for the move by joint angles (3) and the seconds between A and B (3.0). `record_cycles` is a C++ program that is built together with `observe`. It writes the commanded position [rad] and velocity [rad/s] of the six joints in every engine cycle, because `/joint_states` is too coarse for accelerations. Start it before the arm, in place of `record_joints.py`:
+
+```bash
+ros2 run wmx_r2_observe record_cycles cycles-3.csv     # then: python3 arm/move_arm.py 31 3
+ros2 run wmx_r2_observe record_cycles cycles-31.csv    # then: python3 arm/move_arm.py 31 31
+/opt/rerun-venv/bin/python arm/cycles_to_rrd.py cycles-3.csv cycles-31.csv smoothness.rrd
+```
+
+With 3 points the acceleration jumps from 0 to 0.94 rad/s² when the move starts, and back when it ends. With 31 points it starts and ends near 0. At `31 31 1.5`, half the time, the joints reach 5.9 rad/s² and WMX R2 reports no error.
+
 ## From the command line to a program
 
 `move_axis.py` sends the same request as the `ros2 service call` above. Run it with `python3 move_axis.py` while `general` is running and the servo of axis 0 is on.
