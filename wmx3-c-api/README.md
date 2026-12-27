@@ -175,6 +175,8 @@ do {
 [共通の構成と追加手順](bindings/README.md) に従い、言語ごとに独立したパッケージを置きます。
 [Rust クレート](bindings/rust/README.md)、[Python モジュール](bindings/python/README.md)、[Zig モジュール](bindings/zig/README.md)、[C#・F#](bindings/dotnet/README.md)、[Common Lisp](bindings/lisp/README.md)、[なでしこ3](bindings/nadesiko/README.md)、[Ada / SPARK](bindings/ada/README.md)、[Pharo Smalltalk](bindings/pharo/README.md)、[Go パッケージ](bindings/go/README.md)、[Blood パッケージ](bindings/blood/README.md) と [Lua 5.4 モジュール](bindings/lua/README.md) は ABI v1 の全 29 関数に対応しています。以下の単体の Rust 例では FFI の宣言と呼び出しを直接確認できます。
 
+[Blockly エディタ](bindings/blockly/README.md) では日本語ブロックから Python のコードを生成し、全29関数の動作確認ができます。
+
 ## 実行例とテスト
 
 `ctest` はエンジンを起動せずに型の配置、関数のリンク、引数検査、エラー処理を確認します。

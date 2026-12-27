@@ -15,6 +15,7 @@
 | [nadesiko/](nadesiko/README.md) | 実装済み | なでしこ3、Node.js、Koffi、Simulation 専用 |
 | [ada/](ada/README.md) | 実装済み | Ada 2022、SPARK、Simulation 専用 |
 | [pharo/](pharo/README.md) | 実装済み | Pharo 12、Unified FFI、Simulation 専用 |
+| [blockly/](blockly/README.md) | 実装済み | Blockly 12、日本語ブロックから Python を生成、Simulation 専用 |
 
 ## 言語ごとの設計とレビュー
 
