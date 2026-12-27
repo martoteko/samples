@@ -3,7 +3,7 @@ body { margin:0; height:100dvh; display:flex; flex-direction:column; color:#182c
 header,nav,.bar { display:flex; align-items:center; gap:10px }
 header { padding:15px 22px; border-bottom:1px solid #d8e0eb; flex-wrap:wrap }
 h1 { font-size:21px; margin:0 }
-h1 span { color:#546881; font-weight:500 }
+.heading p { margin:3px 0 0; color:#53677e; font-size:13px }
 strong { color:#07695e; background:#def5ed; font-size:12px; padding:5px 10px; border-radius:20px }
 nav,#fit,#copy { margin-left:auto }
 button,select { font:inherit; font-weight:550; cursor:pointer; padding:8px 12px; border:1px solid #ccd6e3; border-radius:7px; background:white; color:inherit }
@@ -30,6 +30,8 @@ footer { padding:12px 16px; border-top:1px solid #dae3eb; color:#53677e; font-si
 @media(max-width:850px) {
   main { grid-template-columns:100%; grid-template-rows:63% 37% }
   header { padding:9px }
+  h1 { font-size:17px }
+  .heading p { font-size:12px }
   nav { margin-left:0 }
   .bar { height:48px; padding:6px; gap:4px }
   button,select { font-size:12px; padding:7px }
