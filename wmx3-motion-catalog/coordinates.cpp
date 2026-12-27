@@ -403,6 +403,62 @@ static void add_coordinates(Catalog& m) {
     m["homing-stop-search"] = {1, home(HomeType::HS, 100, 1)};
     m["homing-stop-shift"] = {1, home(HomeType::HS, 100, 2)};
 
+    // --- Homing with a home switch that is on between 100 and 300 ---
+    const auto dog = [](HomeType::T type, double start, double max_reverse = 0) {
+        return [=](S& s) {
+            auto simu = std::make_shared<simuApi::Simu>(&s.api);
+            s.defer([simu] {
+                simu->SetHomeSwitch(0, 0);
+                apply();
+                simu->ClearHomeSwitch(0);
+                apply();
+            });
+            set_home_done(s);
+            Config::HomeParam p;
+            check(s.core.config->GetHomeParam(0, &p), "GetHomeParam");
+            p.homeType = type;
+            p.homingVelocitySlow = p.homingVelocityFast = p.homeShiftVelocity = 200;
+            p.homingVelocitySlowAcc = p.homingVelocitySlowDec = p.homingVelocityFastAcc = p.homingVelocityFastDec = 5000;
+            p.homeShiftAcc = p.homeShiftDec = 5000;
+            p.homingReverseDistance = 20;
+            p.maxHSOnAtStartReverseDistance = max_reverse;  // 0 = no limit
+            p.homeShiftDistance = 0;
+            check(s.core.config->SetHomeParam(0, &p), "SetHomeParam");
+            s.start(0, start);
+            rest(s);
+            const auto on = [](double x) { return x >= 100 && x < 300; };
+            check(simu->SetHomeSwitch(0, on(start)), "SetHomeSwitch");
+            std::this_thread::sleep_for(20ms);
+            Encoder e(s);
+            HomeWatch watch(s);
+            std::this_thread::sleep_for(20ms);
+            s.must("StartHome", [&] { return s.core.home->StartHome(0); });
+            // The application plays the part of the sensor, so the switch follows the axis about a cycle late.
+            bool last = on(start), began = false;
+            s.until("home done or home error", [&](const auto& x) {
+                const auto& a = x.axesStatus[0];
+                began = began || !a.homeDone;  // HomeDone stays true for a moment after the call.
+                if (began && (a.homeDone || a.homeError != HomeError::NoError)) return true;
+                if (on(a.posCmd) != last) {
+                    last = !last;
+                    check(simu->SetHomeSwitch(0, last), "SetHomeSwitch");
+                    s.events.emplace(x.cycleCounter[0], "home switch " + std::to_string(last) + " at " + num(a.posCmd));
+                }
+                return false;
+            });
+            rest(s);
+            std::this_thread::sleep_for(20ms);
+            watch.finish();
+            e.note("end");
+            s.note("homeError=" + std::to_string(int(s.axis(0).homeError)));
+        };
+    };
+    m["homedog-hs-from-off"] = {1, dog(HomeType::HS, 0)};
+    m["homedog-hs-from-on"] = {1, dog(HomeType::HS, 200)};
+    m["homedog-hsoff-from-off"] = {1, dog(HomeType::HSOff, 0)};
+    m["homedog-hsoff-from-on"] = {1, dog(HomeType::HSOff, 200)};
+    m["homedog-hsoff-limited"] = {1, dog(HomeType::HSOff, 200, 50)};
+
     // --- Backlash compensation of 5 on a 0 -> 300 -> 0 move ---
     const auto backlash = [](double low, double high, double distance) {
         return [=](S& s) {
