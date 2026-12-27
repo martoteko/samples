@@ -41,6 +41,18 @@ positions 200 and 600 and read the counter once, after both edges.
 python to_rrd.py touch-probe-reenable logs touch-probe-reenable.rrd
 ```
 
+## Position synchronous output pulse width
+
+The `pso-width-*` modes compare 0, 3, and 8 ms minimum ON settings.
+Both comparison points (505 and 510) are crossed at a constant speed of
+1000, 5 ms apart. Count rising edges and consecutive ON frames in bit 0
+of the CSV's `output` column.
+
+```powershell
+.\build\motion.exe $sdk logs pso-width-0 pso-width-3 pso-width-8
+python to_rrd.py pso-pulse-width logs pso-pulse-width.rrd
+```
+
 ## Linux
 
 The same source also builds on x86_64 Linux. Install WMX3 and the Rerun environment with [`setup-linux.sh`](../wmx3-single-axis/setup-linux.sh) of the single-axis sample, then run:
