@@ -1,7 +1,12 @@
-"""Move a six-axis arm (Dobot CR3A) in Simulation: to A, to B by joint angles, back to A in a straight line, and upright again.
+"""Move a six-axis arm (Dobot CR3A) in Simulation.
+
+To A, to B by joint angles, back to A in a straight line, and upright again.
+
+Usage: python3 move_arm.py [number of points on the straight line, 31 by default]
 
 Start "./launch.sh arm" first. Simulation only: nothing here checks for collisions.
 """
+import sys
 import time
 
 import numpy as np
@@ -76,5 +81,5 @@ client.wait_for_server()
 down = flange(READY)[1]
 by_joints(solve(A, down, READY))
 by_joints(solve(B, down, READY))
-in_a_line(A)
+in_a_line(A, count=int(sys.argv[1]) if len(sys.argv) > 1 else 31)
 by_joints(np.zeros(6))

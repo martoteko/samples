@@ -102,7 +102,7 @@ git clone https://github.com/movensys/movensys-manipulator
 
 The joint origins and limits in `arm/kinematics.py` come from the same model. Nothing in these programs checks for collisions, and the example parameters of WMX R2 leave the software limits off. **Do not use them on a real robot.**
 
-In three runs, the flange left the straight line by up to 99.7 mm with only the joint angles, and by less than 0.1 mm with 31 calculated points.
+In three runs, the flange left the straight line by up to 99.7 mm with only the joint angles, and by less than 0.1 mm with 31 calculated points. `python3 arm/move_arm.py 5` uses 5 points on the line instead of 31. In three runs each, 3, 5, 7 and 11 points left the line by up to 11.0, 4.4, 1.1 and 0.15 mm, and 31 and 61 points by less than 0.01 mm.
 
 ## From the command line to a program
 
