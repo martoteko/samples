@@ -123,6 +123,9 @@ CASES = {
     "jerk-ratio-time": (["jratio-0", "jratio-50", "jratio-100", "jratio-50-acc7500"], "acceleration"),
     "sine-profile": (["sine-trapezoidal", "sine-sine", "sine-scurve-avg5000"], "acceleration"),
     "slowdown-time-trigger": (["slowtrig-comptime-1", "slowtrig-comptime-2", "slowtrig-remtime-1", "slowtrig-remtime-2"], None),
+    "wait-homing-result": (["homewait-done", "homewait-stopped", "homewait-error"], None),
+    "trigger-target-change": (["trigtarget-dist-1000", "trigtarget-dist-1500", "trigtarget-dist-600", "trigtarget-time-1500", "trigtarget-time-600"], None),
+    "slowdown-buffer-sleep": (["slowsleep-1", "slowsleep-2"], None),
 }
 COLORS = [[31, 119, 180], [255, 127, 14], [44, 160, 44]]
 

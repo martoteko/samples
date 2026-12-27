@@ -64,6 +64,7 @@ Some modes react to the motion from the application, so their exact cycles depen
 - `events_buffers.cpp`: software touch probe, PSO, events and API buffer channels.
 - `slowdown.cpp`: motion slowdown factor. In the stop modes, `waitN` is the number of cycles between the position advancing to 500 and the call. `slowfactor-stop-4-wait0`, `-wait2`, `-wait3`, the `slowfactor-quickstop-*` modes and `slowfactor-zero`, which checks that 0 is rejected, have no Rerun case. The call can reach the engine a cycle late, so check the cycle in the CSV.
 - `followups.cpp`: jerk ratio and sine profiles, VT and AT commands, time triggers under a slowdown factor, and a stop bit in user memory. `stopbit-event-2`, `-3` and `stopbit-app-2`, `-3` repeat the first run and have no Rerun case. The bit is set through a second `CreateDevice` connection in the same program.
+- `waits_triggers.cpp`: `Wait` during homing, triggers whose reference axis changes its target, and `Sleep` in the API buffer under a slowdown factor. `trigtarget-time-1000` has no Rerun case.
 - `to_rrd.py`: Rerun conversion.
 
 Before each mode, the harness clears events, buffers and synchronization, restores the axis and system parameters read at startup, turns the servos on and returns axes 0 to 2 to position 0. At exit it also restores the first output byte and the home status, and turns the servos off.
@@ -183,3 +184,6 @@ The CSV holds command and feedback positions, command velocity and both operatio
 | `jerk-ratio-time` | `jratio-0`, `jratio-50`, `jratio-100`, `jratio-50-acc7500` | Does a higher jerk ratio make the move longer? |
 | `sine-profile` | `sine-trapezoidal`, `sine-sine`, `sine-scurve-avg5000` | How much slower is a sine profile than a trapezoidal one? |
 | `slowdown-time-trigger` | `slowtrig-comptime-1`, `slowtrig-comptime-2`, `slowtrig-remtime-1`, `slowtrig-remtime-2` | Does a slowdown factor stretch the time of a time trigger? |
+| `wait-homing-result` | `homewait-done`, `homewait-stopped`, `homewait-error` | Can the return value of Wait tell whether homing succeeded? |
+| `trigger-target-change` | `trigtarget-dist-1000`, `trigtarget-dist-1500`, `trigtarget-dist-600`, `trigtarget-time-1500`, `trigtarget-time-600` | Does a reserved trigger follow when its reference axis changes its target? |
+| `slowdown-buffer-sleep` | `slowsleep-1`, `slowsleep-2` | Does a slowdown factor stretch Sleep in the API buffer? |
