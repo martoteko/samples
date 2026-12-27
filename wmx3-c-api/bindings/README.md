@@ -8,6 +8,7 @@
 | [lua/](lua/README.md) | 実装済み | Lua 5.4 C モジュール |
 | [dotnet/](dotnet/README.md) | 実装済み | C#・F#、.NET 8、P/Invoke |
 | [python/](python/README.md) | 実装済み | Python 3.10+、ctypes |
+| [julia/](julia/README.md) | 実装済み | Julia 1.10 以上、@ccall、Unitful.jl、Simulation 専用 |
 | [zig/](zig/README.md) | 実装済み | Zig 0.14.1、@cImport |
 | [go/](go/README.md) | 実装済み | Go 1.20 以上、cgo |
 | [blood/](blood/README.md) | 実装済み | Blood 0.0.23、extern service、Linux x86-64 |
