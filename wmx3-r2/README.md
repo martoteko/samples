@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has six experiments: a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has seven experiments: a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -76,6 +76,37 @@ ros2 service call /wmx/axes/start_pos wmx_r2_message/srv/StartAxesPose \
 `send_goal.sh` sends a trajectory from the command line while `arm` is running: `./send_goal.sh 0.0 0.5 1.0` moves joint1 from 0 to 1 rad in four seconds. The first number has to be the current position. Ctrl+C cancels the goal.
 
 **Restart the launch file after `goal-servo-off` and `next-after-servo-off`.** They leave the engine in a state where a spline command no longer moves the axes.
+
+## The arm in 3D
+
+`arm/` moves a Dobot CR3A from Python: from upright to A, from A to B with only the joint angles, back to A with the flange in a straight line, and upright again. Start `./launch.sh arm`, then use two more terminals. The arm has to be upright at the start (all joints at 0), as it is after a launch.
+
+```bash
+source env.sh
+python3 arm/record_joints.py arm.csv
+```
+
+```bash
+source env.sh
+python3 arm/move_arm.py
+```
+
+The recorder waits for the first motion and ends two seconds after the last one. It writes the time in seconds and `/joint_states`, the joint angles in radians, about 100 times per second.
+
+`arm_to_rrd.py` turns the CSV into a Rerun recording with a 3D model. The model is in [movensys-manipulator](https://github.com/movensys/movensys-manipulator) (MIT License), which we used at commit `2950c6b`:
+
+```bash
+git clone https://github.com/movensys/movensys-manipulator
+/opt/rerun-venv/bin/python arm/arm_to_rrd.py arm.csv movensys-manipulator arm.rrd
+```
+
+The joint origins and limits in `arm/kinematics.py` come from the same model. Nothing in these programs checks for collisions, and the example parameters of WMX R2 leave the software limits off. **Do not use them on a real robot.**
+
+In three runs, the flange left the straight line by up to 99.7 mm with only the joint angles, and by less than 0.1 mm with 31 calculated points.
+
+## From the command line to a program
+
+`move_axis.py` sends the same request as the `ros2 service call` above. Run it with `python3 move_axis.py` while `general` is running and the servo of axis 0 is on.
 
 ## Plots
 
