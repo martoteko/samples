@@ -158,6 +158,7 @@ The CSV holds command and feedback positions, command velocity and both operatio
 | `set-position-moving` | `setpos-moving`, `setpos-paused`, `setpos-idle`, `setpos-slave` | Does calling SetCommandPos during a move shift the target? |
 | `set-position-soft-limit` | `presetlimit-0`, `presetlimit-300`, `presetlimit-700` | Do software limits move when the current position is rewritten? |
 | `single-turn-direction` | `turn-350to10`, `turn-350to10-linear`, `turn-180to0`, `turn-10to370` | Which way does a single-turn axis go from 350° to 10°? |
+| `single-turn-half-turn` | `turn-0to179`, `turn-0to180`, `turn-0to181`, `turn-180to0` | Which direction does the axis choose at exactly half a turn? |
 | `single-turn-jog-stop` | `turnjog-350`, `turnjog-205`, `turnjog-100`, `turnjog-810` | On which turn does StopJogAtPos stop a single-turn axis? |
 | `gear-ratio-change` | `gear-idle`, `gear-moving` | What happens to the current position when the gear ratio changes? |
 | `axis-polarity-limits` | `polarity-soft`, `polarity-ls-positive`, `polarity-ls-negative`, `polarity-ls-swapped` | Does reversing axis polarity also reverse the limits? |
