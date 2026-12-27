@@ -117,6 +117,15 @@ CASES = {
     "slowdown-factor": (["slowfactor-1", "slowfactor-2", "slowfactor-4"], "cycles 300"),
     "slowdown-factor-change": (["slowfactor-change", "slowfactor-overridevel"], "cycles 300"),
     "slowdown-factor-stop": (["slowfactor-stop-1", "slowfactor-stop-2-wait0", "slowfactor-stop-2-wait1", "slowfactor-stop-4-wait1"], "cycles 500"),
+    "homing-switch-on": (["homedog-hs-from-off", "homedog-hs-from-on", "homedog-hsoff-from-off", "homedog-hsoff-from-on"], None),
+    "user-memory-stop-bit": (["stopbit-event-1", "stopbit-app-1", "stopbit-preset", "stopbit-guard"], None),
+    "vt-at-end": (["vt-return", "vt-return-zero", "at-left", "at-balanced"], None),
+    "jerk-ratio-time": (["jratio-0", "jratio-50", "jratio-100", "jratio-50-acc7500"], "acceleration"),
+    "sine-profile": (["sine-trapezoidal", "sine-sine", "sine-scurve-avg5000"], "acceleration"),
+    "slowdown-time-trigger": (["slowtrig-comptime-1", "slowtrig-comptime-2", "slowtrig-remtime-1", "slowtrig-remtime-2"], None),
+    "wait-homing-result": (["homewait-done", "homewait-stopped", "homewait-error"], None),
+    "trigger-target-change": (["trigtarget-dist-1000", "trigtarget-dist-1500", "trigtarget-dist-600", "trigtarget-time-1500", "trigtarget-time-600"], None),
+    "slowdown-buffer-sleep": (["slowsleep-1", "slowsleep-2"], None),
 }
 COLORS = [[31, 119, 180], [255, 127, 14], [44, 160, 44]]
 

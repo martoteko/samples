@@ -60,6 +60,7 @@ struct Session {
     std::vector<MemoryLogDatas> frames;
     std::multimap<long long, std::string> events;
     double cycle_ms = 0;
+    std::filesystem::path engine_directory;  // As passed to CreateDevice, for experiments that need another connection.
 
     ~Session();
     void open(const std::filesystem::path& sdk);
