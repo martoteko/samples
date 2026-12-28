@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has ten experiments: a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has eleven experiments: a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -115,6 +115,21 @@ ros2 run wmx_r2_observe record_cycles cycles-31.csv    # then: python3 arm/move_
 ```
 
 With 3 points the acceleration jumps from 0 to 0.94 rad/s² when the move starts, and back when it ends. With 31 points it starts and ends near 0. At `31 31 1.5`, half the time, the joints reach 5.9 rad/s² and WMX R2 reports no error.
+
+## A tool along the normal of a sphere
+
+`arm/trace_sphere.py` traces a spiral on a sphere at constant speed. The arguments are the direction of the tool (`normal`: perpendicular to the surface, `down`: always vertical), the points per second, and the speed in mm/s. The sphere, the tool and the spiral are in `arm/sphere.py`. **Simulation only: there is no force sensor, and nothing checks for collisions.** Start `./launch.sh arm`, and `record_cycles` in another terminal before each run:
+
+```bash
+ros2 run wmx_r2_observe record_cycles normal.csv    # then: python3 arm/trace_sphere.py normal 10 40
+ros2 run wmx_r2_observe record_cycles down.csv      # then: python3 arm/trace_sphere.py down 10 40
+ros2 run wmx_r2_observe record_cycles few.csv       # then: python3 arm/trace_sphere.py normal 1 40
+/opt/rerun-venv/bin/python arm/sphere_to_rrd.py down.csv normal.csv few.csv movensys-manipulator sphere.rrd
+```
+
+With 10 points per second, the commands stay within 0.001 mm of the sphere and 0.001 degrees of its normal, at 39.99 to 40.01 mm/s. With 1 point per second, the tool is up to 6.4 mm inside the sphere. `sphere_to_rrd.py <CSV file>` prints these values, and `sphere_to_csv.py` writes them every 5 ms.
+
+If `record_cycles` is stopped by force, the log channel stays open and the next run fails with error 69657. Restart `launch.sh`.
 
 ## Around a box with MoveIt 2
 
