@@ -4,7 +4,7 @@ JavaScript の `for await` で読み出した件数を足すと、移動中と�
 
 [session.mjs](session.mjs) では次のように実装しています。Node.js の子プロセスで C の待機を実行します。応答を待つ間もイベントループは動きます。`batches` は0件なら次の待機に進み、停止確認後は最後の読み出しを終えてから反復を終了します。
 
-[examples/all_apis.mjs](examples/all_apis.mjs) は共通の [sim-session](../sim-session/README.md) 経由で C ABI の29関数を使います。軸1・チャンネル0専用の比較例です。呼び出し側が次を要求するまで `yield` で止まります。その間も軸と記録は進むため、ループ内で重い処理をするとバッファがあふれます。
+[examples/all_apis.mjs](examples/all_apis.mjs) は共通の [sim-session](../sim-session/README.md) 経由で C ABI の29関数を使います。軸1・チャンネル0専用の比較例です。呼び出し側が次を要求するまで `yield` で止まります。その間も軸と記録は進むため、ループ内で重い処理をするとバッファがあふれます。処理と終了の両方が失敗したときは、`AggregateError` に両方のエラーを入れて投げます。
 
 ## ビルドと確認
 

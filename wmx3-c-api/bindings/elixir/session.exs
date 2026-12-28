@@ -5,15 +5,31 @@ defmodule Session do
     port = Port.open({:spawn_executable, @exe}, [:binary, :exit_status, {:line, 128}])
     try do
       with {:ok, 0} <- call(port, "open"), do: fun.(port)
-    after
-      if Port.info(port) do
-        case call(port, "close") do
-          {:ok, 0} -> :ok
-          failure -> raise "cleanup failed: #{inspect(failure)}"
-        end
-      end
+    catch
+      kind, reason ->
+        report(close(port))
+        :erlang.raise(kind, reason, __STACKTRACE__)
+    else
+      {:error, _} = failure ->
+        report(close(port))
+        failure
+
+      result ->
+        with :ok <- close(port), do: result
     end
   end
+
+  defp close(port) do
+    if Port.info(port) do
+      with {:ok, 0} <- call(port, "close"), do: :ok
+    else
+      :ok
+    end
+  end
+
+  # The first failure goes to the caller. A cleanup failure after it goes to stderr.
+  defp report(:ok), do: :ok
+  defp report(failure), do: IO.puts(:stderr, "cleanup failed: #{inspect(failure)}")
 
   def call(port, command) do
     true = not String.contains?(command, ["\n", "\r"])

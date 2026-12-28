@@ -27,14 +27,21 @@ export async function withSimulation(run) {
       busy = false
     }
   }
+  const errors = []
+  let result
   try {
     await request('open')
-    return await run(request)
-  } finally {
-    child.stdin.end()
-    const [status] = await exited
-    if (status !== 0) throw new Error('Session cleanup failed: ' + status)
+    result = await run(request)
+  } catch (error) {
+    errors.push(error)
   }
+  child.stdin.end()
+  const [status] = await exited
+  if (status !== 0) errors.push(new Error('Session cleanup failed: ' + status))
+  // Keep the first failure visible when cleanup fails too.
+  if (errors.length > 1) throw new AggregateError(errors, errors.map(String).join('; '))
+  if (errors.length) throw errors[0]
+  return result
 }
 
 export async function* batches(request) {

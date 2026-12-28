@@ -4,7 +4,7 @@ Haskell は待機結果を純粋関数で判定し、途中で例外が起きた
 
 [Session.hs](Session.hs) では次のように実装しています。`foreign import ccall safe` で C を呼びます。`decode` は接続なしで整数から `Either` を作り、`poll` が失敗を IO 例外に変えます。時間切れは正常な値なので接続が残ります。
 
-[examples/all_apis.hs](examples/all_apis.hs) は共通の [sim-session](../sim-session/README.md) 経由で C ABI の29関数を使います。軸1・チャンネル0専用の比較例です。接続後の例外でも終了処理を試みます。`safe` は他の Haskell スレッドの実行を許しますが、C の接続は1つです。並行して指令を送ることはできません。
+[examples/all_apis.hs](examples/all_apis.hs) は共通の [sim-session](../sim-session/README.md) 経由で C ABI の29関数を使います。軸1・チャンネル0専用の比較例です。接続後の例外でも終了処理を試みます。終了処理も失敗すると、その例外が元の例外に置き換わり、最初の原因が見えなくなります。`safe` は他の Haskell スレッドの実行を許しますが、C の接続は1つです。並行して指令を送ることはできません。
 
 ## ビルドと確認
 
