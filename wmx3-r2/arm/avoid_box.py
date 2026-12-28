@@ -65,16 +65,25 @@ def average(plan, window):
     return points
 
 
-def avoid(goal, window=0.0):
-    """Let MoveIt 2 plan a move to these joint angles. MoveIt 2 sends it to WMX R2, or we do after averaging it."""
+def request_to(goal, speed=1.0):
+    """A request to MoveIt 2 for a move to these joint angles, at up to this speed in rad/s."""
     request = MoveGroup.Goal()
-    request.planning_options.plan_only = window > 0
     request.request.group_name = 'arm'
     request.request.allowed_planning_time = 5.0
-    request.request.max_velocity_scaling_factor = request.request.max_acceleration_scaling_factor = 0.5
+    request.request.max_velocity_scaling_factor = speed / 2.0  # The limits in moveit.launch.py are 2 rad/s and 2 rad/s^2.
+    request.request.max_acceleration_scaling_factor = 0.5
     request.request.goal_constraints = [Constraints(joint_constraints=[
         JointConstraint(joint_name=name, position=float(angle), tolerance_above=1e-4, tolerance_below=1e-4, weight=1.0)
         for name, angle in zip(NAMES, goal)])]
+    return request
+
+
+def avoid(goal, window=0.0, speed=1.0):
+    """Let MoveIt 2 plan a move to these joint angles. MoveIt 2 sends it to WMX R2, or we do after averaging it."""
+    if np.abs(np.subtract(current(), goal)).max() < 0.001:
+        return  # Already there. WMX3 does not accept a trajectory of one or two points.
+    request = request_to(goal, speed)
+    request.planning_options.plan_only = window > 0
     for attempt in range(1, 21):  # A plan can fail the last check for collisions. The next one is different.
         accepted = mover.send_goal_async(request)
         rclpy.spin_until_future_complete(node, accepted)

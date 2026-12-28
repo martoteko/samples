@@ -44,9 +44,9 @@ def mesh(path):
     return corners[first], index.reshape(-1, 3), total
 
 
-def log_arm(stream, directory, seconds, angles):
+def log_arm(stream, directory, seconds, angles, root="arm"):
     """The arm at every sample."""
-    path = "arm/link0"
+    path = f"{root}/link0"
     for i in range(7):
         corners, triangles, normals = mesh(Path(directory) / ASSETS / f"Link{i}.STL")
         color = (90, 95, 105) if i == 0 else (225, 228, 232)

@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has eight experiments: the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has nine experiments: a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -146,6 +146,20 @@ The arguments of `avoid_box.py` are the margin around the box in meters, the sec
 ```
 
 `arm/moveit/` describes the arm without the table and the gripper of the original model, and checks all pairs of links except neighbors. The path is different in every run. In ten moves each, the smallest distance was 1 to 36 mm with the exact box, 41 to 60 mm with a margin of 30 mm, and at least 32 mm with the margin and averaging.
+
+## A box that appears during the move
+
+`arm/sudden_box.py` lets MoveIt 2 plan from A to B without a box, and adds the box after the arm has started. It writes the joint angles to a CSV file by itself. **Simulation only: the arm can go through the box.** Start `./launch.sh arm` and `arm/moveit/moveit.launch.py` as above, then:
+
+```bash
+python3 arm/sudden_box.py fast.csv 0.5 1 0.03 1.0
+python3 arm/sudden_box.py slow.csv 0.57 2 0.03 0.3
+/opt/rerun-venv/bin/python arm/sudden_to_rrd.py fast.csv "1.0 rad/s" slow.csv "0.3 rad/s" movensys-manipulator sudden.rrd
+```
+
+The arguments are the seconds from the start of the motion to the box, how to plan again (0: only stop, 1: leave it to MoveIt 2, 2: also make the margin smaller), the margin in meters, and the speed limit in rad/s.
+
+MoveIt 2 cancels the trajectory and WMX R2 calls `Stop`, which brakes at about the maximum acceleration of the trajectory. With the box at about 23 mm, the first command stops 12 to 14 mm inside it, and the second stops 8 mm before it and then goes around.
 
 ## From the command line to a program
 

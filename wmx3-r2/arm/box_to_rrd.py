@@ -41,53 +41,54 @@ def distance(points, angles):
     return nearest * 1000
 
 
-if len(sys.argv) not in (3, 4):
-    raise SystemExit(__doc__)
-model = Path(sys.argv[2])
-seconds, angles = read(sys.argv[1])
-moves = split(angles)
-links = [surface(model / ASSETS / f"Link{i}.STL") for i in range(1, 7)]
-picked = np.arange(0, len(seconds), 3)
-gaps = np.interp(seconds, seconds[picked], [distance(links, angles[i]) for i in picked])
-for begin, end in moves:
-    print(f"{seconds[begin]:6.2f} s: {seconds[end] - seconds[begin]:5.2f} s, smallest distance from the box {gaps[begin:end + 1].min():6.1f} mm")
+if __name__ == '__main__':
+    if len(sys.argv) not in (3, 4):
+        raise SystemExit(__doc__)
+    model = Path(sys.argv[2])
+    seconds, angles = read(sys.argv[1])
+    moves = split(angles)
+    links = [surface(model / ASSETS / f"Link{i}.STL") for i in range(1, 7)]
+    picked = np.arange(0, len(seconds), 3)
+    gaps = np.interp(seconds, seconds[picked], [distance(links, angles[i]) for i in picked])
+    for begin, end in moves:
+        print(f"{seconds[begin]:6.2f} s: {seconds[end] - seconds[begin]:5.2f} s, smallest distance from the box {gaps[begin:end + 1].min():6.1f} mm")
 
-if len(sys.argv) == 4:
-    output = Path(sys.argv[3])
-    if output.exists():
-        raise SystemExit(f"Output exists: {output}")
-    if len(moves) != 4:
-        raise SystemExit(f"Expected 4 moves, found {len(moves)}")
-    last = min(len(seconds), moves[-1][1] + 30)
-    tips = np.array([flange(a)[0] for a in angles])
-    with rr.RecordingStream("wmx3-r2-arm-box") as stream:
-        stream.save(output)
-        stream.log("arm", rr.ViewCoordinates.RIGHT_HAND_Z_UP, static=True)
-        log_arm(stream, model, seconds[:last], angles[:last])
-        stream.log("arm/points", rr.Points3D([A, B], radii=0.012, colors=GRAY, labels=["A", "B"], show_labels=True), static=True)
-        touching = None
-        for i in range(last):
-            stream.set_time("time", duration=seconds[i])
-            if (gaps[i] <= 0) != touching:  # The box is red while the arm is inside.
-                touching = gaps[i] <= 0
-                stream.log("arm/box", rr.Boxes3D(sizes=[BOX_SIZE], centers=[BOX_CENTER], colors=RED if touching else (120, 150, 200), fill_mode="solid"))
-            stream.log("distance/box", rr.Scalars(gaps[i]))
-        for name, (begin, end), color in (("line", moves[1], ORANGE), ("moveit", moves[2], GREEN)):
-            for i in range(begin + 4, end + 4, 4):
-                i = min(i, end)
+    if len(sys.argv) == 4:
+        output = Path(sys.argv[3])
+        if output.exists():
+            raise SystemExit(f"Output exists: {output}")
+        if len(moves) != 4:
+            raise SystemExit(f"Expected 4 moves, found {len(moves)}")
+        last = min(len(seconds), moves[-1][1] + 30)
+        tips = np.array([flange(a)[0] for a in angles])
+        with rr.RecordingStream("wmx3-r2-arm-box") as stream:
+            stream.save(output)
+            stream.log("arm", rr.ViewCoordinates.RIGHT_HAND_Z_UP, static=True)
+            log_arm(stream, model, seconds[:last], angles[:last])
+            stream.log("arm/points", rr.Points3D([A, B], radii=0.012, colors=GRAY, labels=["A", "B"], show_labels=True), static=True)
+            touching = None
+            for i in range(last):
                 stream.set_time("time", duration=seconds[i])
-                stream.log(f"arm/path_{name}", rr.LineStrips3D([tips[begin:i + 1]], colors=color, radii=0.004))
-        stream.log("distance/box", rr.SeriesLines(colors=(120, 150, 200), widths=2.5), static=True)
-        stream.log("distance/touch", rr.SeriesLines(colors=RED, widths=1), static=True)
-        for t in (seconds[0], seconds[last - 1]):
-            stream.set_time("time", duration=t)
-            stream.log("distance/touch", rr.Scalars(0))
-        stream.send_blueprint(rrb.Blueprint(
-            rrb.Horizontal(
-                rrb.Spatial3DView(
-                    origin="arm", name="CR3A", line_grid=rrb.LineGrid3D(spacing=0.1),
-                    eye_controls=rrb.EyeControls3D(position=(1.35, 0.35, 0.95), look_target=(0.1, -0.02, 0.32), eye_up=(0, 0, 1))),
-                rrb.TimeSeriesView(origin="distance", name="Distance between the arm and the box [mm]", plot_legend=rrb.PlotLegend(visible=False)),
-                column_shares=[3, 2]),
-            rrb.TimePanel(state="collapsed", loop_mode="all"),
-            rrb.BlueprintPanel(state="collapsed"), rrb.SelectionPanel(state="collapsed")))
+                if (gaps[i] <= 0) != touching:  # The box is red while the arm is inside.
+                    touching = gaps[i] <= 0
+                    stream.log("arm/box", rr.Boxes3D(sizes=[BOX_SIZE], centers=[BOX_CENTER], colors=RED if touching else (120, 150, 200), fill_mode="solid"))
+                stream.log("distance/box", rr.Scalars(gaps[i]))
+            for name, (begin, end), color in (("line", moves[1], ORANGE), ("moveit", moves[2], GREEN)):
+                for i in range(begin + 4, end + 4, 4):
+                    i = min(i, end)
+                    stream.set_time("time", duration=seconds[i])
+                    stream.log(f"arm/path_{name}", rr.LineStrips3D([tips[begin:i + 1]], colors=color, radii=0.004))
+            stream.log("distance/box", rr.SeriesLines(colors=(120, 150, 200), widths=2.5), static=True)
+            stream.log("distance/touch", rr.SeriesLines(colors=RED, widths=1), static=True)
+            for t in (seconds[0], seconds[last - 1]):
+                stream.set_time("time", duration=t)
+                stream.log("distance/touch", rr.Scalars(0))
+            stream.send_blueprint(rrb.Blueprint(
+                rrb.Horizontal(
+                    rrb.Spatial3DView(
+                        origin="arm", name="CR3A", line_grid=rrb.LineGrid3D(spacing=0.1),
+                        eye_controls=rrb.EyeControls3D(position=(1.35, 0.35, 0.95), look_target=(0.1, -0.02, 0.32), eye_up=(0, 0, 1))),
+                    rrb.TimeSeriesView(origin="distance", name="Distance between the arm and the box [mm]", plot_legend=rrb.PlotLegend(visible=False)),
+                    column_shares=[3, 2]),
+                rrb.TimePanel(state="collapsed", loop_mode="all"),
+                rrb.BlueprintPanel(state="collapsed"), rrb.SelectionPanel(state="collapsed")))
