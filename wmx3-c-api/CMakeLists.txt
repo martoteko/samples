@@ -99,3 +99,8 @@ option(WMX3C_BUILD_LUA "Build the Lua 5.4 module" OFF)
 if(WMX3C_BUILD_LUA)
     add_subdirectory(bindings/lua)
 endif()
+
+option(WMX3C_LABVIEW "Build the LabVIEW Simulation adapter" OFF)
+if(WMX3C_LABVIEW)
+    add_subdirectory(labview)
+endif()
