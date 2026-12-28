@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has twelve experiments: a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has thirteen experiments: an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -143,6 +143,21 @@ ros2 run wmx_r2_observe record_cycles quiet.csv     # then: python3 arm/busy_sph
 ```
 
 On 4 cores with 64 busy programs, the speed stays at 40.0 mm/s when the trajectory is sent once, and varies from 0 to 117 mm/s when the targets are sent one by one (three runs each). `busy_to_rrd.py <CSV file>` prints these values.
+
+## An output at chosen places
+
+`arm/path_output.cpp` is a node that runs next to WMX R2 and switches output 1.0 at given times of the next trajectory, with events in the WMX3 engine. WMX R2 itself is unchanged. The action `/path_output/follow_joint_trajectory` has the type `control_msgs/action/FollowJointTrajectory`: the goal has one joint, `output`, and each point has a time and 1 (on) or 0 (off). The last point must be 0, because all remaining events fire when the arm is stopped on the way. Send this goal while the arm stands still, and the trajectory of the arm after it is accepted. The goal ends when the arm stops. Every trajectory after that needs a new goal.
+
+`arm/dispense_sphere.py` traces the spiral and switches every 60 degrees around the sphere (`arm/dispense_plan.py`), 18 times. `engine` uses the node; `clock` and `feedback` call the service `/wmx/io/set_out_bit` of WMX R2 during the motion, by the time since the start or by the position in `/joint_states`. The second argument is the number of busy programs. **Simulation only.** Build, start `./launch.sh arm` and the node, and start `record_cycles` in another terminal before each run. The 4 is the number of seconds without motion that ends the recording:
+
+```bash
+ros2 run wmx_r2_observe path_output
+ros2 run wmx_r2_observe record_cycles engine.csv 4    # then: python3 arm/dispense_sphere.py engine 64
+ros2 run wmx_r2_observe record_cycles clock.csv 4     # then: python3 arm/dispense_sphere.py clock 64
+/opt/rerun-venv/bin/python arm/dispense_to_rrd.py clock.csv engine.csv movensys-manipulator dispense.rrd
+```
+
+`dispense_to_rrd.py <CSV file>` prints these values.
 
 ## Around a box with MoveIt 2
 
