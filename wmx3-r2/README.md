@@ -157,7 +157,7 @@ ros2 run wmx_r2_observe record_cycles clock.csv 4     # then: python3 arm/dispen
 /opt/rerun-venv/bin/python arm/dispense_to_rrd.py clock.csv engine.csv movensys-manipulator dispense.rrd
 ```
 
-`dispense_to_rrd.py <CSV file>` prints these values.
+On 4 cores with 64 busy programs, all switches come within 0.08 mm of their places with `engine`, up to 9.4 mm late with `clock`, and up to 28.7 mm late with `feedback` (three runs each; the two callers are Python programs with ordinary priority). `dispense_to_rrd.py <CSV file>` prints these values. With `--csv <new CSV file>` before the files, it also writes a table.
 
 ## Around a box with MoveIt 2
 
