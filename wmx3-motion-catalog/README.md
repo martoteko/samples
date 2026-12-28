@@ -1,6 +1,8 @@
 # WMX3 motion catalog in simulation
 
 This C++ sample runs over 100 small comparisons of WMX3 motion, interpolation, synchronization, homing, compensation, buffer and event functions, and records every engine cycle. It checks the loaded platform before starting communication and requires Simulation as the only platform.
+See [Simulink trajectory playback](simulink/README.md) for the `simulink` mode. It requires a validated `points.csv` in the output directory.
+
 
 On Windows, use WMX3 3.7.0.0 Windows Edition with Simulation selected, and an x64 Visual Studio Developer PowerShell with the **Desktop development with C++** workload and Windows SDK installed. Stop any existing WMX3 communication session before running the sample.
 
