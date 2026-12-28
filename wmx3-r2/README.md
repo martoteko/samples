@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has eleven experiments: a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has twelve experiments: a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -130,6 +130,19 @@ ros2 run wmx_r2_observe record_cycles few.csv       # then: python3 arm/trace_sp
 With 10 points per second, the commands stay within 0.001 mm of the sphere and 0.001 degrees of its normal, at 39.99 to 40.01 mm/s. With 1 point per second, the tool is up to 6.4 mm inside the sphere. `sphere_to_rrd.py <CSV file>` prints these values, and `sphere_to_csv.py` writes them every 5 ms.
 
 If `record_cycles` is stopped by force, the log channel stays open and the next run fails with error 69657. Restart `launch.sh`.
+
+## On a busy computer
+
+`arm/busy_sphere.py` traces the same spiral at 40 mm/s while other programs only calculate. `trajectory` sends the whole path once to `joint_trajectory_controller`; `stream` sends one target every 10 ms to `joint_position_controller`, 50 ms ahead by default. The second argument is the number of busy programs. They run only during the tracing, and the computer responds slowly then. **Simulation only.** Start `./launch.sh arm`, and `record_cycles` in another terminal before each run:
+
+```bash
+ros2 run wmx_r2_observe record_cycles stream.csv    # then: python3 arm/busy_sphere.py stream 64
+ros2 run wmx_r2_observe record_cycles once.csv      # then: python3 arm/busy_sphere.py trajectory 64
+ros2 run wmx_r2_observe record_cycles quiet.csv     # then: python3 arm/busy_sphere.py stream 0
+/opt/rerun-venv/bin/python arm/busy_to_rrd.py stream.csv once.csv quiet.csv movensys-manipulator busy.rrd
+```
+
+On 4 cores with 64 busy programs, the speed stays at 40.0 mm/s when the trajectory is sent once, and varies from 0 to 117 mm/s when the targets are sent one by one (three runs each). `busy_to_rrd.py <CSV file>` prints these values.
 
 ## Around a box with MoveIt 2
 
