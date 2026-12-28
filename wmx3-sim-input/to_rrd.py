@@ -34,7 +34,11 @@ def record(output, sources):
             ))
         tables = [
             bp.DataframeView(origin=f"/{root}", name=root,
-                             query=bp.archetypes.DataframeQuery(timeline="cycle_counter", auto_scroll=True))
+                             query=bp.archetypes.DataframeQuery(
+                                 timeline="cycle_counter", auto_scroll=True,
+                                 # Leave out the colors and names of the plots.
+                                 select=["cycle_counter", *[f"/{root}/{field}:Scalars:scalars" for field in fields],
+                                         f"/{root}/events:TextLog:text"]))
             for root in (source.stem for source in sources)
         ]
         recording.log("info", rr.TextDocument("# Measurements\n\n" + "\n".join(notes),
