@@ -53,6 +53,18 @@ of the CSV's `output` column.
 python to_rrd.py pso-pulse-width logs pso-pulse-width.rrd
 ```
 
+## Moving one point of a spline
+
+The `splinemove-*` modes run an arch of 11 points before (`-0`) and after its middle point is raised by 20 or 40.
+`pointtime`, `totaltime` and `limited` use a C-spline with different timing methods, and `basis` uses a B-spline.
+`to_spline_move_rrd.py` compares each run with its `-0` run. It prints the largest distance from the old path and
+the largest distance at the same time for each segment, and writes the recording for a raise of 20.
+
+```bash
+./build/motion /opt/wmx3 logs splinemove-{pointtime,totaltime,limited,basis}-{0,20,40}
+/opt/rerun-venv/bin/python to_spline_move_rrd.py logs spline-move-point.rrd
+```
+
 ## Linux
 
 The same source also builds on x86_64 Linux. Install WMX3 and the Rerun environment with [`setup-linux.sh`](../wmx3-single-axis/setup-linux.sh) of the single-axis sample, then run:
@@ -87,6 +99,7 @@ Some modes react to the motion from the application, so their exact cycles depen
 - `followups.cpp`: jerk ratio and sine profiles, VT and AT commands, time triggers under a slowdown factor, and a stop bit in user memory. `stopbit-event-2`, `-3` and `stopbit-app-2`, `-3` repeat the first run and have no Rerun case. The bit is set through a second `CreateDevice` connection in the same program.
 - `waits_triggers.cpp`: `Wait` during homing, triggers whose reference axis changes its target, and `Sleep` in the API buffer under a slowdown factor. `trigtarget-time-1000` has no Rerun case.
 - `to_rrd.py`: Rerun conversion.
+- `to_spline_move_rrd.py`: comparison and Rerun conversion for `splinemove-*`.
 
 Before each mode, the harness clears events, buffers and synchronization, restores the axis and system parameters read at startup, turns the servos on and returns axes 0 to 2 to position 0. At exit it also restores the first output byte and the home status, and turns the servos off.
 
