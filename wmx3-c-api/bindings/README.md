@@ -10,6 +10,10 @@
 | [python/](python/README.md) | 実装済み | Python 3.10+、ctypes |
 | [julia/](julia/README.md) | 実装済み | Julia 1.10 以上、@ccall、Unitful.jl、Simulation 専用 |
 | [java/](java/README.md) | 実装済み | JDK 25、FFM API、Simulation 専用 |
+| [carbon/](carbon/README.md) | 実験版 | Carbon、Carbon から C ヘッダーを読み込んで待機結果を分解する、Simulation 専用 |
+| [d/](d/README.md) | 実装済み | D、D の Duration で待機時間の切り捨てを防ぐ、Simulation 専用 |
+| [odin/](odin/README.md) | 実装済み | Odin、Odin の distinct で軸とチャンネルを区別する、Simulation 専用 |
+| [hare/](hare/README.md) | 実装済み | Hare、Hare の match で時間切れと停止を分ける、Simulation 専用 |
 | [genesis/](genesis/README.md) | 実装済み | Genesis インタプリタ拡張、Java 版経由、Simulation 専用 |
 | [zig/](zig/README.md) | 実装済み | Zig 0.14.1、@cImport |
 | [go/](go/README.md) | 実装済み | Go 1.20 以上、cgo |
