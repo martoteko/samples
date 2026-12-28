@@ -401,6 +401,7 @@ void record(Session& s, const std::string& mode, const std::filesystem::path& ou
     const double cycle_ms = s.status().cycleTimeMilliseconds[0];
     auto temporary = output;
     temporary += ".partial";
+    if (output.has_parent_path()) std::filesystem::create_directories(output.parent_path());
     std::ofstream csv(temporary);
     csv << "cycle,cycle_ms";
     for (int i = 0; i < axis_count; ++i)
