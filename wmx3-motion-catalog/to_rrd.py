@@ -170,13 +170,20 @@ CASES = {
     "output-window-overlap": (["samebit-windows", "samebit-merged", "samebit-on-last", "samebit-off-last"], "output"),
     "buffer-wait-timeout": (["waitlimit-none", "waitlimit-arrives", "waitlimit-late", "waitlimit-again", "waitlimit-again-kept"], "output"),
     "homing-synced-master": (["synchome-home", "synchome-home-keep", "synchome-setpos"], "difference"),
+    "jog-reverse-direct": (["revjog-direct", "revjog-stop", "revjog-dec2500", "revjog-stop-dec2500", "revjog-acc2500", "revjog-velocity"], None),
+    "linear-override-two-axes": (["linsub-fastblending", "linsub-smoothing", "linsub-blending", "linsub-all"], None),
+    "linear-join-moving-axis": (["linjoin-pos", "linjoin-jog", "linjoin-stop", "linjoin-linear"], "path"),
+    "sync-rewrite-slave-position": (["slavepos-default", "slavepos-match", "slavepos-released"], "difference"),
+    "spline-short-step": (["splinestep-none", "splinestep-middle", "splinestep-near", "splinestep-gradual", "splinestep-even"], "path"),
+    "output-fixed-time": (["pulse100-timed-1000", "pulse100-timed-4000", "pulse100-timed-near", "pulse100-window-1000", "pulse100-window-4000", "pulse100-window-near"], "output"),
 }
 # Cases whose recording leaves out the move to the starting position.
 FROM_START = {"single-turn-half-turn", "ecam-single-turn", "homing-limit-on"}
 # Cases whose paths are all drawn at the same scale: (x range, y range) with the Y axis pointing down.
 PATH_RANGE = {"arc-radius-sign": ((-90, 390), (-350, 350)), "full-circle": ((-20, 420), (-220, 220)),
               "arc-through-point": ((-20, 420), (-220, 220)), "pvt-group-stop": ((-20, 420), (-220, 220)),
-              "rotation-center-range": ((-850, 850), (-450, 850))}
+              "rotation-center-range": ((-850, 850), (-450, 850)), "spline-short-step": ((-30, 1080), (-250, 200)),
+              "linear-join-moving-axis": ((-50, 1050), (-550, 50))}
 COLORS = [[31, 119, 180], [255, 127, 14], [44, 160, 44]]
 
 

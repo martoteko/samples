@@ -106,6 +106,7 @@ Some modes react to the motion from the application, so their exact cycles depen
 - `homing_more.cpp`: homing on a limit switch, two-stage homing, two axes homed together, compensation across a homing, and a 2D pitch error grid.
 - `paths_more.cpp`: arcs through a point, groups of PVT axes, a speed for each path segment, the center of a rotary table, and resuming a path after Stop
 - `coordination.cpp`: starting several axes in a row with and without `apiWaitUntilMotionStart`, remaining-time events on an idle axis, events that share an output, a time limit for an input wait in the API buffer, and homing a master that a slave follows. The input and the home switch are simulated from the application, about a cycle late. `startrow-app-nowait` has no Rerun case.
+- `mid_motion.cpp`: reversing a jog, replacing or joining a linear interpolation while axes move, rewriting the coordinate of a slave, a short step in a spline, and an output with a fixed length.
 - `to_rrd.py`: Rerun conversion.
 - `to_spline_move_rrd.py`: comparison and Rerun conversion for `splinemove-*`.
 
@@ -271,6 +272,12 @@ The CSV holds command and feedback positions, command velocity and both operatio
 | `output-window-overlap` | `samebit-windows`, `samebit-merged`, `samebit-on-last`, `samebit-off-last` | If one output is on in two position windows, does it drop where they overlap? |
 | `buffer-wait-timeout` | `waitlimit-none`, `waitlimit-arrives`, `waitlimit-late`, `waitlimit-again`, `waitlimit-again-kept` | How do you add a timeout to an input wait in the API buffer? |
 | `homing-synced-master` | `synchome-home`, `synchome-home-keep`, `synchome-setpos` | What happens to the slave coordinate when you home the master while synchronized? |
+| `jog-reverse-direct` | `revjog-direct`, `revjog-stop`, `revjog-dec2500`, `revjog-stop-dec2500`, `revjog-acc2500`, `revjog-velocity` | Do you have to stop a jog before reversing it? |
+| `linear-override-two-axes` | `linsub-fastblending`, `linsub-smoothing`, `linsub-blending`, `linsub-all` | If you give two of three interpolated axes a new target, what happens to the third? |
+| `linear-join-moving-axis` | `linjoin-pos`, `linjoin-jog`, `linjoin-stop`, `linjoin-linear` | Can an axis that is moving with StartPos join a linear interpolation? |
+| `sync-rewrite-slave-position` | `slavepos-default`, `slavepos-match`, `slavepos-released` | Why does the slave coordinate become 100 when you set it to 0 while synchronized? |
+| `spline-short-step` | `splinestep-none`, `splinestep-middle`, `splinestep-near`, `splinestep-gradual`, `splinestep-even` | Why does a spline bulge on the straight part before a small step? |
+| `output-fixed-time` | `pulse100-timed-1000`, `pulse100-timed-4000`, `pulse100-timed-near`, `pulse100-window-1000`, `pulse100-window-4000`, `pulse100-window-near` | How do you turn on an output for exactly 100 ms after passing a position? |
 
 The Signals tab compares trials on elapsed time. Open a trial's tab for a table indexed by its own engine cycle counter.
 Measurements lists each input file, cycle period, cycle range and row count.
