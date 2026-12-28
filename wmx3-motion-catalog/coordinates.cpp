@@ -246,8 +246,10 @@ static void add_coordinates(Catalog& m) {
     const auto turn = [=](double from, double to, bool shortest) {
         return [=](S& s) {
             single_turn(s, shortest);
-            Motion::PosCommand c(0, from, rotary);
-            check(s.core.motion->StartMov(&c), "StartMov");
+            if (from != 0) {
+                Motion::PosCommand c(0, from, rotary);
+                check(s.core.motion->StartMov(&c), "StartMov");
+            }
             rest(s);
             Encoder e(s);
             e.note("start");
@@ -258,6 +260,9 @@ static void add_coordinates(Catalog& m) {
     };
     m["turn-350to10"] = {1, turn(350, 10, true)};
     m["turn-350to10-linear"] = {1, turn(350, 10, false)};
+    m["turn-0to179"] = {1, turn(0, 179, true)};
+    m["turn-0to180"] = {1, turn(0, 180, true)};
+    m["turn-0to181"] = {1, turn(0, 181, true)};
     m["turn-180to0"] = {1, turn(180, 0, true)};
     m["turn-10to370"] = {1, turn(10, 370, true)};
     const auto turn_jog = [=](double target) {

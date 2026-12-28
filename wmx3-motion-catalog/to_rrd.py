@@ -75,6 +75,7 @@ CASES = {
     "set-position-moving": (["setpos-moving", "setpos-paused", "setpos-idle", "setpos-slave"], None),
     "set-position-soft-limit": (["presetlimit-0", "presetlimit-300", "presetlimit-700"], None),
     "single-turn-direction": (["turn-350to10", "turn-350to10-linear", "turn-180to0", "turn-10to370"], None),
+    "single-turn-half-turn": (["turn-0to179", "turn-0to180", "turn-0to181", "turn-180to0"], None),
     "single-turn-jog-stop": (["turnjog-350", "turnjog-205", "turnjog-100", "turnjog-810"], None),
     "gear-ratio-change": (["gear-idle", "gear-moving"], None),
     "axis-polarity-limits": (["polarity-soft", "polarity-ls-positive", "polarity-ls-negative", "polarity-ls-swapped"], None),
@@ -149,6 +150,10 @@ def record(case, source, output):
         columns = []
         for mode in modes:
             rows = load(source / f"{mode}.csv")
+            if case == "single-turn-half-turn":
+                # Exclude the move that sets up the starting coordinate.
+                start = next(i for i, row in enumerate(rows) if "read start:" in row["event"])
+                rows = rows[start:]
             axes = sum(k.endswith("_command") for k in rows[0])
             ms = float(rows[0]["cycle_ms"])
             # t = 0 is the first cycle in which any axis is not idle or is moving.
@@ -174,7 +179,7 @@ def record(case, source, output):
             points = []
             for r in rows:
                 stream.set_time("time", duration=(int(r["cycle"]) - zero) * ms / 1000)
-                if extra == "input" or pulse_width:
+                if extra == "input" or pulse_width or case == "single-turn-half-turn":
                     stream.set_time("cycle_counter", sequence=int(r["cycle"]))
                 if extra == "input":
                     stream.log(f"{mode}/input", rr.Scalars(int(r["input"])))
@@ -199,7 +204,15 @@ def record(case, source, output):
             if points:
                 stream.log(f"{mode}/path", rr.LineStrips2D([points]), static=True)
             ts = lambda name, title: rrb.TimeSeriesView(origin=f"{mode}/{name}", name=title)
-            views = [ts("command", f"{mode}: position"), ts("velocity", "velocity")]
+            if case == "single-turn-half-turn":
+                views = [
+                    rrb.TimeSeriesView(origin=f"{mode}/command", name=f"{mode}: position",
+                                       axis_y=rrb.ScalarAxis(range=[-10, 370])),
+                    rrb.TimeSeriesView(origin=f"{mode}/velocity", name="velocity",
+                                       axis_y=rrb.ScalarAxis(range=[-220, 220])),
+                ]
+            else:
+                views = [ts("command", f"{mode}: position"), ts("velocity", "velocity")]
             if extra == "path":
                 views.append(rrb.Spatial2DView(origin=f"{mode}/path", name="path (Y up)"))
             elif pulse_width:
