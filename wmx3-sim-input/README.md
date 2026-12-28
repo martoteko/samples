@@ -11,3 +11,6 @@ python to_rrd.py sim-input-batch.rrd capture/inject-sequence.csv capture/inject-
 ```
 
 The memory log samples byte 0 every engine cycle. The event field brackets each application API call with engine counter reads. The Rerun relative timeline starts at the read immediately before the first requested rising edge.
+
+The Signals tab compares trials on elapsed time. Open a trial's tab for a table indexed by its own engine cycle counter.
+Measurements lists each input file, cycle period, cycle range and row count.

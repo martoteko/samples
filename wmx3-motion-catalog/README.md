@@ -213,3 +213,6 @@ The CSV holds command and feedback positions, command velocity and both operatio
 | `wait-move-error` | `movewait-servooff`, `movewait-alarm`, `movewait-limit` | Which interrupted moves make Wait return an error? |
 | `trigger-target-change` | `trigtarget-dist-1000`, `trigtarget-dist-1500`, `trigtarget-dist-600`, `trigtarget-time-1500`, `trigtarget-time-600` | Does a reserved trigger follow when its reference axis changes its target? |
 | `slowdown-buffer-sleep` | `slowsleep-1`, `slowsleep-2` | Does a slowdown factor stretch Sleep in the API buffer? |
+
+The Signals tab compares trials on elapsed time. Open a trial's tab for a table indexed by its own engine cycle counter.
+Measurements lists each input file, cycle period, cycle range and row count.
