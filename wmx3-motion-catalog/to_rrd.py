@@ -150,11 +150,33 @@ CASES = {
     "full-circle": (["fullcircle-center-end", "fullcircle-center-near", "fullcircle-center-over", "fullcircle-length"], "path"),
     "velocity-to-position": (["veltopos-stop", "veltopos-direct", "veltopos-near"], "acceleration"),
     "jog-run-time": (["jogtime-300", "jogtime-300-acc200", "jogtime-50", "jogtime-stop"], None),
+    "override-velocity-zero": (["ovzero-pos-zero", "ovzero-pos-negative", "ovzero-jog-zero", "ovzero-jog-negative", "ovzero-vel-zero", "ovzero-vel-negative"], None),
+    "same-duration-moves": (["equaltime-trapezoidal-50", "equaltime-trapezoidal-800", "equaltime-parabolic-50", "equaltime-parabolic-200", "equaltime-parabolic-800", "equaltime-parabolic-800-jerk1"], "acceleration"),
+    "constant-deceleration": (["constdec-trapezoidal-800", "constdec-v0-800", "constdec-v400-800", "constdec-v600-800", "constdec-trapezoidal-1800", "constdec-v0-1800"], "acceleration"),
+    "profile-braking-distance": (["brake-stop-trapezoidal", "brake-stop-scurve", "brake-stop-jerklimited", "brake-near-trapezoidal", "brake-near-scurve", "brake-near-jerklimited"], "acceleration"),
+    "softer-deceleration-time": (["asym-equal-50", "asym-softdec-50", "asym-balanced-50", "asym-equal-400", "asym-softdec-400", "asym-balanced-400"], "acceleration"),
+    "homing-limit-switch-only": (["lshome-basic", "lshome-none", "lshome-shift", "lshome-from-on", "lshome-near-dec", "lshome-near-none"], None),
+    "homing-two-stage-speed": (["hshs-hs-100", "hshs-hs-1000", "hshs-hshs-50", "hshs-hshs-200"], None),
+    "homing-two-axes-failure": (["twohome-both", "twohome-early", "twohome-late"], None),
+    "homing-disables-compensation": (["comphome-pitch", "comphome-pitch-again", "comphome-backlash", "comphome-grid"], None),
+    "pitch-error-2d-outside-grid": (["grid2d-drop0", "grid2d-drop100"], "path"),
+    "arc-through-point": (["arcthru-true", "arcthru-off90", "arcthru-off45", "arcthru-off5", "arcthru-swapped"], "path"),
+    "pvt-group-stop": (["pvtgroup-separate", "pvtgroup-group", "pvtgroup-off-separate", "pvtgroup-off-group", "pvtgroup-stop-separate", "pvtgroup-stop-group"], "path"),
+    "path-segment-speed": (["pathseg-end0", "pathseg-end300", "pathseg-end1000", "pathseg-const"], None),
+    "rotation-center-range": (["rotcenter-off", "rotcenter-corner", "rotcenter-middle", "rotcenter-start", "rotcenter-far"], "path"),
+    "path-stop-resume": (["pathresume-continue", "pathresume-back", "pathresume-point", "pathresume-returned", "pathresume-moved"], "path"),
+    "start-one-cycle-apart": (["startrow-buffer", "startrow-buffer-nowait", "startrow-array", "startrow-app", "startrow-override", "startrow-override-nowait"], None),
+    "remaining-time-event-idle": (["remevent-default", "remevent-noidle", "remevent-moving", "remevent-once", "remevent-once-noidle"], "output"),
+    "output-window-overlap": (["samebit-windows", "samebit-merged", "samebit-on-last", "samebit-off-last"], "output"),
+    "buffer-wait-timeout": (["waitlimit-none", "waitlimit-arrives", "waitlimit-late", "waitlimit-again", "waitlimit-again-kept"], "output"),
+    "homing-synced-master": (["synchome-home", "synchome-home-keep", "synchome-setpos"], "difference"),
 }
 # Cases whose recording leaves out the move to the starting position.
 FROM_START = {"single-turn-half-turn", "ecam-single-turn", "homing-limit-on"}
 # Cases whose paths are all drawn at the same scale: (x range, y range) with the Y axis pointing down.
-PATH_RANGE = {"arc-radius-sign": ((-90, 390), (-350, 350)), "full-circle": ((-20, 420), (-220, 220))}
+PATH_RANGE = {"arc-radius-sign": ((-90, 390), (-350, 350)), "full-circle": ((-20, 420), (-220, 220)),
+              "arc-through-point": ((-20, 420), (-220, 220)), "pvt-group-stop": ((-20, 420), (-220, 220)),
+              "rotation-center-range": ((-850, 850), (-450, 850))}
 COLORS = [[31, 119, 180], [255, 127, 14], [44, 160, 44]]
 
 
