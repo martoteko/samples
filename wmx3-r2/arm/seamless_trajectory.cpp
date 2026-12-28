@@ -6,9 +6,15 @@
 // A new goal starts from the position, velocity and acceleration that the arm has at that moment: do not add a point for the
 // start, and count time_from_start from there. A goal that would exceed the limits is rejected, and the old one goes on.
 //
-// Usage: ros2 run wmx_r2_observe seamless_trajectory --ros-args -p lead_ms:=50 -p priority:=0
+// It can also follow a distance sensor. Publish the gap between the tool and the surface to /seamless/gap (std_msgs/msg/Float64)
+// in meters, above 0 when the tool is too far, and call /seamless/correct (std_srvs/srv/SetBool) during a goal. With true, the arm
+// moves along the tool, on top of the trajectory, until the gap is 0. With false, it goes back to the trajectory. Both take 0.5 s.
+// The correction stays within 3 mm. Without new values it stays as it is. The end of the goal ends it too.
+//
+// Usage: ros2 run wmx_r2_observe seamless_trajectory --ros-args -p lead_ms:=50 -p priority:=0 -p smoothing_ms:=10
 // lead_ms: how much motion waits in the engine. A new goal takes effect after this time.
 // priority: 1 to 99 fills the buffer in a real-time thread (needs root). 0 uses an ordinary one.
+// smoothing_ms: more makes the correction calmer when the values of the sensor are not, and slower.
 // The WMX R2 launch file must already be running, on the Simulation platform. Do not use the action of WMX R2 at the same time.
 #include <WMX3Api.h>
 #include <CoreMotionApi.h>
@@ -21,16 +27,21 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <control_msgs/action/follow_joint_trajectory.hpp>
 #include <iostream>
 #include <memory>
 #include <mutex>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
+#include <std_msgs/msg/float64.hpp>
+#include <std_srvs/srv/set_bool.hpp>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "kinematics.hpp"
 
 using namespace wmx3Api;
 using namespace std::chrono_literals;
@@ -41,6 +52,7 @@ constexpr int joints = 6;  // joint1 to joint6 are axes 0 to 5.
 constexpr double cycle = 0.001;  // [s]
 constexpr double max_velocity = 3.0, max_acceleration = 10.0;  // [rad/s], [rad/s^2]
 constexpr double cancel_deceleration = 2.0;  // [rad/s^2]
+constexpr double max_shift = 0.003, blend_time = 0.5;  // Of the correction: [m], [s].
 constexpr int capacity = 1000;  // Cycles that fit in the buffer.
 
 void check(int code, const std::string& operation) {
@@ -108,11 +120,37 @@ struct Plan {
     }
 };
 
+// How far the arm is moved along the tool, to follow the sensor. It is always smooth, also when the sensor is not.
+class Shift {
+public:
+    explicit Shift(double smoothing = 0.01) : smoothing_(smoothing) {}
+    // A new value of the sensor. now is the shift that the arm had at that moment, so now + gap is where the surface is.
+    void measure(double gap, double now) { surface_ = std::clamp(now + gap, -max_shift, max_shift); }
+    void follow(bool on) { on_ = on; }
+    double next() {
+        blend_ = std::clamp(blend_ + (on_ ? cycle : -cycle) / blend_time, 0.0, 1.0);
+        const double target = surface_ * blend_ * blend_ * (3 - 2 * blend_);
+        speed_ += ((target - value_) / smoothing_ - 2 * speed_) / smoothing_ * cycle;
+        value_ += speed_ * cycle;
+        still_ = (on_ ? blend_ == 1 : blend_ == 0) && std::abs(target - value_) < 1e-7 && std::abs(speed_) < 1e-6;
+        if (still_) value_ = target, speed_ = 0;
+        return value_;
+    }
+    bool still() const { return still_; }
+
+private:
+    double smoothing_;  // [s]
+    double surface_ = 0, blend_ = 0, value_ = 0, speed_ = 0;
+    bool on_ = false, still_ = true;
+};
+
 class SeamlessTrajectory : public rclcpp::Node {
 public:
     SeamlessTrajectory() : Node("seamless_trajectory") {
         lead_ = declare_parameter("lead_ms", 50);
         const int priority = declare_parameter("priority", 0);
+        smoothing_ = declare_parameter("smoothing_ms", 10) / 1000.0;
+        if (smoothing_ < 0.005 || smoothing_ > 0.5) throw std::runtime_error("Parameter out of range");
         if (lead_ < 5 || lead_ > capacity / 2 || priority < 0 || priority > 99) throw std::runtime_error("Parameter out of range");
         check(api_.CreateDevice(WMX3_SDK_PATH, DeviceType::DeviceTypeNormal, 5000), "CreateDevice");
         try {
@@ -146,6 +184,15 @@ public:
                 std::lock_guard lock(mutex_);
                 handles_.push_back(handle);
             });
+        gap_ = create_subscription<std_msgs::msg::Float64>("seamless/gap", rclcpp::SensorDataQoS().keep_last(1),
+            [this](const std_msgs::msg::Float64& message) { measured(message.data); });
+        correct_ = create_service<std_srvs::srv::SetBool>("seamless/correct",
+            [this](const std_srvs::srv::SetBool::Request::SharedPtr request, std_srvs::srv::SetBool::Response::SharedPtr response) {
+                std::lock_guard lock(mutex_);
+                response->success = running_ && !planned();
+                if (response->success) shift_.follow(request->data);
+                else response->message = "No goal is running";
+            });
         RCLCPP_INFO(get_logger(), "ready, lead %d ms, priority %d", lead_, priority);
     }
 
@@ -158,6 +205,18 @@ public:
     }
 
 private:
+    // The whole trajectory is in the engine.
+    bool planned() const { return queued_ * cycle >= plan_.seconds; }
+
+    void measured(double gap) {
+        std::lock_guard lock(mutex_);
+        if (!running_ || planned() || !std::isfinite(gap)) return;
+        CyclicBufferMultiAxisStatus status;
+        if (buffer_.GetStatus(&axes_, &status) != 0) return;
+        const std::size_t ahead = status.status[0].remainCount;  // Cycles that the arm has not reached yet.
+        if (ahead < shifts_.size()) shift_.measure(gap, shifts_[shifts_.size() - 1 - ahead]);
+    }
+
     State now() {
         CoreMotionStatus status;
         check(motion_.GetStatus(&status), "GetStatus");
@@ -218,6 +277,9 @@ private:
         stopping_ = false;
         if (running_) return;
         running_ = true;
+        shift_ = Shift(smoothing_);
+        shifts_.assign(1, 0.0);
+        extra_ = Joints{};
         try {
             top_up();
             check(buffer_.Execute(&axes_), "Execute");
@@ -234,11 +296,15 @@ private:
         check(buffer_.GetStatus(&axes_, &status), "GetStatus");
         const unsigned int left = status.status[0].remainCount;
         const int total = static_cast<int>(std::ceil(plan_.seconds / cycle));
-        const int count = std::min(lead_ - static_cast<int>(left), total - queued_);
+        int count = lead_ - static_cast<int>(left);
+        if (shift_.still()) count = std::min(count, total - queued_);
         if (count <= 0) return left;
         commands_.resize(count);
         for (int i = 0; i < count; ++i) {
-            const State s = plan_.at((queued_ + i + 1) * cycle);
+            State s = plan_.at((queued_ + i + 1) * cycle);
+            shifts_.push_back(shift_.next());
+            if (shifts_.size() > capacity) shifts_.pop_front();
+            if (shifts_.back() != 0) correct(s);
             for (int j = 0; j < joints; ++j) {
                 commands_[i].cmd[j].type = CyclicBufferCommandType::AbsolutePos;
                 commands_[i].cmd[j].command = s.position[j];
@@ -248,6 +314,19 @@ private:
         check(buffer_.AddCommand(&axes_, commands_.data(), count), "AddCommand");
         queued_ += count;
         return left;
+    }
+
+    // Add the shift along the tool to the joint angles.
+    void correct(State& s) {
+        Joints seed;
+        for (int j = 0; j < joints; ++j) seed[j] = s.position[j] + extra_[j];
+        const Joints corrected = along_tool(s.position, shifts_.back(), seed);
+        for (int j = 0; j < joints; ++j) {
+            const double extra = corrected[j] - s.position[j];
+            if (std::abs(s.velocity[j] + (extra - extra_[j]) / cycle) > max_velocity) throw std::runtime_error("The correction is too fast");
+            extra_[j] = extra;
+        }
+        s.position = corrected;
     }
 
     // Slow down along the present direction. All joints use the same time, so that the strongest one stays inside cancel_deceleration.
@@ -301,7 +380,7 @@ private:
     void step() {
         if (!running_) return;
         const unsigned int left = top_up();
-        const bool all = queued_ * cycle >= plan_.seconds;
+        const bool all = planned() && shift_.still();
         lowest_ = all ? lowest_ : std::min(lowest_, left);
         for (auto it = handles_.begin(); it != handles_.end();) {
             const bool present = (*it)->get_goal_id() == goal_;
@@ -333,11 +412,17 @@ private:
     int lead_ = 50, queued_ = 0;  // Cycles.
     unsigned int lowest_ = capacity;
     bool running_ = false, stopping_ = false;
+    double smoothing_ = 0.01;
+    Shift shift_;
+    std::deque<double> shifts_;  // Of the cycles in the engine, and of those before them.
+    Joints extra_{};  // What the shift adds to the joint angles.
     std::vector<CyclicBufferMultiAxisCommands> commands_;
     std::vector<std::shared_ptr<Handle>> handles_;
     std::atomic<bool> closing_{false};
     std::thread filler_;
     rclcpp_action::Server<Follow>::SharedPtr server_;
+    rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr gap_;
+    rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr correct_;
 };
 
 int main(int argc, char** argv) {

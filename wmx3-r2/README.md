@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has fourteen experiments: a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has fifteen experiments: a path that is corrected with a distance sensor (`arm/follow_sphere.py`), a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -175,6 +175,26 @@ ros2 run wmx_r2_observe record_cycles cancel.csv 4      # then: python3 arm/redi
 ```
 
 From A to C takes 3.0 s with `seamless` and 3.9 s with `cancel` (three runs each, no busy programs). `redirect_to_rrd.py <CSV file>` prints these values.
+
+## A path that is corrected with a distance sensor
+
+`seamless_trajectory` also takes the values of a distance sensor. Publish the gap between the tool and the surface to `/seamless/gap` (`std_msgs/msg/Float64`, in meters, above 0 when the tool is too far). While a goal is running, `/seamless/correct` (`std_srvs/srv/SetBool`) with `true` moves the arm along the tool, on top of the trajectory, until the gap is 0; `false` takes it back. The correction stays within 3 mm. `-p smoothing_ms:=10` makes it calmer (more) or faster (less).
+
+`arm/distance_sensor.cpp` stands in for the sensor. It calculates the gap from the command positions, to a sphere that is 1 mm further along x than `sphere.py` says (`-p offset_mm:="[1.0, 0.0, 0.0]"`). `-p noise_mm:=0.05` adds noise, and `-p delay_ms:=20` makes the values late.
+
+**Simulation only. Nothing stops the arm when the sensor stops:** the last correction stays, and the goal still ends as a success. Nothing checks for collisions either.
+
+This needs Eigen (`apt install libeigen3-dev`). Build, start `./launch.sh arm`, the node and the sensor, and start `record_cycles` in another terminal before each run:
+
+```bash
+ros2 run wmx_r2_observe seamless_trajectory --ros-args -p lead_ms:=5
+ros2 run wmx_r2_observe distance_sensor
+ros2 run wmx_r2_observe record_cycles plain.csv 4      # then: python3 arm/follow_sphere.py plain
+ros2 run wmx_r2_observe record_cycles correct.csv 4    # then: python3 arm/follow_sphere.py correct
+/opt/rerun-venv/bin/python arm/follow_to_rrd.py plain.csv correct.csv movensys-manipulator follow.rrd
+```
+
+The largest error is 0.66 mm without the sensor and 0.012 mm with it, or 0.035 mm with `lead_ms` 50 (three runs each). `follow_to_rrd.py <CSV file>` prints these values.
 
 ## Around a box with MoveIt 2
 
