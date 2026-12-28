@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has thirteen experiments: an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has fourteen experiments: a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -158,6 +158,23 @@ ros2 run wmx_r2_observe record_cycles clock.csv 4     # then: python3 arm/dispen
 ```
 
 On 4 cores with 64 busy programs, all switches come within 0.08 mm of their places with `engine`, up to 9.4 mm late with `clock`, and up to 28.7 mm late with `feedback` (three runs each; the two callers are Python programs with ordinary priority). `dispense_to_rrd.py <CSV file>` prints these values. With `--csv <new CSV file>` before the files, it also writes a table.
+
+## A new destination without a stop
+
+`arm/seamless_trajectory.cpp` is a node that runs next to WMX R2 and takes a new trajectory while the arm is moving. WMX R2 itself is unchanged. The action `/seamless/follow_joint_trajectory` has the type `control_msgs/action/FollowJointTrajectory`. The motion continues from the present position, velocity and acceleration, so do not send a start point; give velocities and accelerations for the points on the way (0 when left out). Goals above 3 rad/s or 10 rad/s^2 are rejected, and the old motion goes on. A replaced goal ends as aborted, with the text "Replaced by a newer goal". Do not use the trajectory action of WMX R2 at the same time.
+
+The node sends a position for every 1 ms through the `CyclicBuffer` of WMX3 and keeps 50 ms in it (`-p lead_ms:=50`). `-p priority:=20` refills it from a real-time thread; the default is an ordinary one. The buffer stays open: with a `CloseCyclicBuffer` after every goal, the engine API stopped answering (error 270) after 2 to 30 short goals.
+
+`arm/redirect_arm.py` moves from A to B and changes the destination to C after 1.2 s. `seamless` uses the node, `cancel` cancels the goal of WMX R2 and sends the new one after the stop, and `overwrite` shows that WMX R2 refuses a goal during a motion (error 1554). The second argument is the number of busy programs. **Simulation only: nothing checks for collisions.** Build, start `./launch.sh arm` and the node, and start `record_cycles` in another terminal before each run:
+
+```bash
+ros2 run wmx_r2_observe seamless_trajectory
+ros2 run wmx_r2_observe record_cycles seamless.csv 4    # then: python3 arm/redirect_arm.py seamless
+ros2 run wmx_r2_observe record_cycles cancel.csv 4      # then: python3 arm/redirect_arm.py cancel
+/opt/rerun-venv/bin/python arm/redirect_to_rrd.py cancel.csv seamless.csv movensys-manipulator redirect.rrd
+```
+
+From A to C takes 3.0 s with `seamless` and 3.9 s with `cancel` (three runs each, no busy programs). `redirect_to_rrd.py <CSV file>` prints these values.
 
 ## Around a box with MoveIt 2
 

@@ -1,0 +1,354 @@
+// A trajectory action for the arm that takes a new goal while the arm is moving, without a stop.
+// It runs next to WMX R2 and sends the position of every engine cycle through the CyclicBuffer of WMX3.
+//
+// The action /seamless/follow_joint_trajectory has the same type as the action of WMX R2. Every point needs positions.
+// Velocities and accelerations are 0 when they are left out, so give them for the points on the way.
+// A new goal starts from the position, velocity and acceleration that the arm has at that moment: do not add a point for the
+// start, and count time_from_start from there. A goal that would exceed the limits is rejected, and the old one goes on.
+//
+// Usage: ros2 run wmx_r2_observe seamless_trajectory --ros-args -p lead_ms:=50 -p priority:=0
+// lead_ms: how much motion waits in the engine. A new goal takes effect after this time.
+// priority: 1 to 99 fills the buffer in a real-time thread (needs root). 0 uses an ordinary one.
+// The WMX R2 launch file must already be running, on the Simulation platform. Do not use the action of WMX R2 at the same time.
+#include <WMX3Api.h>
+#include <CoreMotionApi.h>
+#include <CyclicBufferApi.h>
+
+#include <pthread.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <control_msgs/action/follow_joint_trajectory.hpp>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <rclcpp/rclcpp.hpp>
+#include <rclcpp_action/rclcpp_action.hpp>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace wmx3Api;
+using namespace std::chrono_literals;
+using Follow = control_msgs::action::FollowJointTrajectory;
+using Handle = rclcpp_action::ServerGoalHandle<Follow>;
+
+constexpr int joints = 6;  // joint1 to joint6 are axes 0 to 5.
+constexpr double cycle = 0.001;  // [s]
+constexpr double max_velocity = 3.0, max_acceleration = 10.0;  // [rad/s], [rad/s^2]
+constexpr double cancel_deceleration = 2.0;  // [rad/s^2]
+constexpr int capacity = 1000;  // Cycles that fit in the buffer.
+
+void check(int code, const std::string& operation) {
+    if (code != 0) throw std::runtime_error(operation + ": WMX3 error " + std::to_string(code));
+}
+
+using Joints = std::array<double, joints>;
+struct State {
+    Joints position{}, velocity{}, acceleration{};
+};
+
+// A polynomial of degree 5 for each joint, which meets the position, velocity and acceleration at both ends.
+class Segment {
+public:
+    Segment(const State& from, const State& to, double seconds) : seconds_(seconds) {
+        const double t = seconds;
+        for (int j = 0; j < joints; ++j) {
+            const double p = from.position[j], v = from.velocity[j], a = from.acceleration[j];
+            const double dp = to.position[j] - p - v * t - a * t * t / 2, dv = to.velocity[j] - v - a * t, da = to.acceleration[j] - a;
+            c_[j] = {p, v, a / 2, (10 * dp - 4 * dv * t + da * t * t / 2) / (t * t * t),
+                     (-15 * dp + 7 * dv * t - da * t * t) / (t * t * t * t), (6 * dp - 3 * dv * t + da * t * t / 2) / (t * t * t * t * t)};
+        }
+    }
+    double seconds() const { return seconds_; }
+    State at(double t) const {
+        State s;
+        for (int j = 0; j < joints; ++j) {
+            const auto& c = c_[j];
+            s.position[j] = c[0] + t * (c[1] + t * (c[2] + t * (c[3] + t * (c[4] + t * c[5]))));
+            s.velocity[j] = c[1] + t * (2 * c[2] + t * (3 * c[3] + t * (4 * c[4] + t * 5 * c[5])));
+            s.acceleration[j] = 2 * c[2] + t * (6 * c[3] + t * (12 * c[4] + t * 20 * c[5]));
+        }
+        return s;
+    }
+
+private:
+    double seconds_;
+    std::array<std::array<double, 6>, joints> c_;
+};
+
+struct Plan {
+    std::vector<Segment> segments;
+    State last;
+    double seconds = 0;
+
+    void add(const State& to, double duration) {
+        segments.emplace_back(last, to, duration);
+        last = to;
+        seconds += duration;
+    }
+    State at(double t) const {
+        for (const auto& segment : segments) {
+            if (t < segment.seconds()) return segment.at(t);
+            t -= segment.seconds();
+        }
+        return last;
+    }
+    void verify(double acceleration = max_acceleration) const {
+        for (double t = 0; t < seconds; t += cycle) {
+            const State s = at(t);
+            for (int j = 0; j < joints; ++j)
+                if (std::abs(s.velocity[j]) > max_velocity || std::abs(s.acceleration[j]) > acceleration)
+                    throw std::runtime_error("joint" + std::to_string(j + 1) + " would exceed the limits");
+        }
+    }
+};
+
+class SeamlessTrajectory : public rclcpp::Node {
+public:
+    SeamlessTrajectory() : Node("seamless_trajectory") {
+        lead_ = declare_parameter("lead_ms", 50);
+        const int priority = declare_parameter("priority", 0);
+        if (lead_ < 5 || lead_ > capacity / 2 || priority < 0 || priority > 99) throw std::runtime_error("Parameter out of range");
+        check(api_.CreateDevice(WMX3_SDK_PATH, DeviceType::DeviceTypeNormal, 5000), "CreateDevice");
+        try {
+            ModulesInfoA modules;
+            check(api_.GetModulesInfo(&modules), "GetModulesInfo");
+            for (int i = 0; i < modules.numOfModule; ++i)
+                if (modules.modules[i].type == ModuleType::Platform && modules.modules[i].id != ModuleId::SimuPlatform)
+                    throw std::runtime_error("Only the simulation platform is supported");
+        } catch (...) {
+            api_.CloseDevice();
+            throw;
+        }
+        axes_.axisCount = joints;
+        for (int j = 0; j < joints; ++j) axes_.axis[j] = j;
+        // Open the buffer once and never close it, because the engine stopped answering now and then when it was closed.
+        // It stays in the engine until the engine ends, and the next start of this node uses it again.
+        const int opened = buffer_.OpenCyclicBuffer(&axes_, capacity);
+        if (opened != 0 && opened != CyclicBufferErrorCode::BufferAlreadyOpened) {
+            api_.CloseDevice();
+            check(opened, "OpenCyclicBuffer");
+        }
+        filler_ = std::thread([this] { fill(); });
+        const sched_param parameter{priority};
+        if (priority > 0 && pthread_setschedparam(filler_.native_handle(), SCHED_FIFO, &parameter) != 0)
+            RCLCPP_WARN(get_logger(), "No permission for real-time priority");
+        server_ = rclcpp_action::create_server<Follow>(
+            this, "seamless/follow_joint_trajectory",
+            [this](const rclcpp_action::GoalUUID& id, std::shared_ptr<const Follow::Goal> goal) { return accept(id, *goal); },
+            [](std::shared_ptr<Handle>) { return rclcpp_action::CancelResponse::ACCEPT; },
+            [this](std::shared_ptr<Handle> handle) {
+                std::lock_guard lock(mutex_);
+                handles_.push_back(handle);
+            });
+        RCLCPP_INFO(get_logger(), "ready, lead %d ms, priority %d", lead_, priority);
+    }
+
+    ~SeamlessTrajectory() override {
+        closing_ = true;
+        filler_.join();
+        if (running_) buffer_.ExecQuickStop(&axes_);
+        if (running_) motion_.motion->Wait(&axes_);
+        api_.CloseDevice();
+    }
+
+private:
+    State now() {
+        CoreMotionStatus status;
+        check(motion_.GetStatus(&status), "GetStatus");
+        State s;
+        for (int j = 0; j < joints; ++j) {
+            if (status.axesStatus[j].opState != OperationState::Idle) throw std::runtime_error("The arm is already moving");
+            s.position[j] = status.axesStatus[j].posCmd;
+        }
+        return s;
+    }
+
+    rclcpp_action::GoalResponse accept(const rclcpp_action::GoalUUID& id, const Follow::Goal& goal) {
+        std::lock_guard lock(mutex_);
+        try {
+            const auto& trajectory = goal.trajectory;
+            std::array<std::size_t, joints> column;
+            for (int j = 0; j < joints; ++j) {
+                const auto found = std::find(trajectory.joint_names.begin(), trajectory.joint_names.end(), "joint" + std::to_string(j + 1));
+                if (found == trajectory.joint_names.end()) throw std::runtime_error("A joint is missing");
+                column[j] = found - trajectory.joint_names.begin();
+            }
+            // The first cycle that is not in the engine yet is where the new goal begins.
+            Plan plan;
+            plan.last = running_ ? plan_.at(queued_ * cycle) : now();
+            const auto value = [&](const std::vector<double>& values, int j) {
+                if (values.empty()) return 0.0;
+                if (values.size() != trajectory.joint_names.size() || !std::isfinite(values[column[j]])) throw std::runtime_error("Bad point");
+                return values[column[j]];
+            };
+            for (const auto& point : trajectory.points) {
+                State to;
+                if (point.positions.empty()) throw std::runtime_error("A point has no positions");
+                for (int j = 0; j < joints; ++j) {
+                    to.position[j] = value(point.positions, j);
+                    to.velocity[j] = value(point.velocities, j);
+                    to.acceleration[j] = value(point.accelerations, j);
+                }
+                const double duration = rclcpp::Duration(point.time_from_start).seconds() - plan.seconds;
+                if (duration < cycle) throw std::runtime_error("The times must rise from above 0");
+                plan.add(to, duration);
+            }
+            if (plan.segments.empty()) throw std::runtime_error("No points");
+            for (int j = 0; j < joints; ++j)
+                if (plan.last.velocity[j] != 0 || plan.last.acceleration[j] != 0) throw std::runtime_error("The last point must stand still");
+            plan.verify();
+            start(plan, id);
+        } catch (const std::exception& e) {
+            RCLCPP_ERROR(get_logger(), "Rejected: %s", e.what());
+            return rclcpp_action::GoalResponse::REJECT;
+        }
+        return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
+    }
+
+    void start(const Plan& plan, const rclcpp_action::GoalUUID& id) {
+        plan_ = plan;
+        goal_ = id;
+        queued_ = 0;
+        stopping_ = false;
+        if (running_) return;
+        running_ = true;
+        try {
+            top_up();
+            check(buffer_.Execute(&axes_), "Execute");
+        } catch (...) {
+            buffer_.Abort(&axes_);
+            running_ = false;
+            throw;
+        }
+    }
+
+    // Bring the motion that waits in the engine up to the lead. Returns how much was still there.
+    unsigned int top_up() {
+        CyclicBufferMultiAxisStatus status;
+        check(buffer_.GetStatus(&axes_, &status), "GetStatus");
+        const unsigned int left = status.status[0].remainCount;
+        const int total = static_cast<int>(std::ceil(plan_.seconds / cycle));
+        const int count = std::min(lead_ - static_cast<int>(left), total - queued_);
+        if (count <= 0) return left;
+        commands_.resize(count);
+        for (int i = 0; i < count; ++i) {
+            const State s = plan_.at((queued_ + i + 1) * cycle);
+            for (int j = 0; j < joints; ++j) {
+                commands_[i].cmd[j].type = CyclicBufferCommandType::AbsolutePos;
+                commands_[i].cmd[j].command = s.position[j];
+                commands_[i].cmd[j].intervalCycles = 1;
+            }
+        }
+        check(buffer_.AddCommand(&axes_, commands_.data(), count), "AddCommand");
+        queued_ += count;
+        return left;
+    }
+
+    // Slow down along the present direction. All joints use the same time, so that the strongest one stays inside cancel_deceleration.
+    void slow_down() {
+        const State from = plan_.at(queued_ * cycle);
+        for (double seconds = 0.1;; seconds += 0.05) {
+            Plan plan;
+            plan.last = from;
+            State to;
+            for (int j = 0; j < joints; ++j) to.position[j] = from.position[j] + from.velocity[j] * seconds / 2;
+            plan.add(to, seconds);
+            try {
+                plan.verify(cancel_deceleration);
+            } catch (const std::exception&) {
+                if (seconds < 5) continue;
+            }
+            plan_ = plan;
+            queued_ = 0;
+            stopping_ = true;
+            return;
+        }
+    }
+
+    void finish(const std::shared_ptr<Handle>& handle, int code, const std::string& text) {
+        auto result = std::make_shared<Follow::Result>();
+        result->error_code = code;
+        result->error_string = text;
+        if (handle->is_canceling()) handle->canceled(result);
+        else if (code == Follow::Result::SUCCESSFUL) handle->succeed(result);
+        else handle->abort(result);
+    }
+
+    void fill() {
+        while (!closing_) {
+            {
+                std::lock_guard lock(mutex_);
+                try {
+                    step();
+                } catch (const std::exception& e) {
+                    RCLCPP_ERROR(get_logger(), "%s", e.what());
+                    buffer_.ExecQuickStop(&axes_);
+                    running_ = false;
+                    for (const auto& handle : handles_) finish(handle, Follow::Result::PATH_TOLERANCE_VIOLATED, e.what());
+                    handles_.clear();
+                }
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+    }
+
+    void step() {
+        if (!running_) return;
+        const unsigned int left = top_up();
+        const bool all = queued_ * cycle >= plan_.seconds;
+        lowest_ = all ? lowest_ : std::min(lowest_, left);
+        for (auto it = handles_.begin(); it != handles_.end();) {
+            const bool present = (*it)->get_goal_id() == goal_;
+            if (!present) {
+                finish(*it, Follow::Result::INVALID_GOAL, "Replaced by a newer goal");
+                it = handles_.erase(it);
+                continue;
+            }
+            if ((*it)->is_canceling() && !stopping_) slow_down();
+            ++it;
+        }
+        if (all && left == 0 && !handles_.empty()) {
+            check(buffer_.Abort(&axes_), "Abort");  // The arm stands still. This gives the axes back to WMX R2.
+            running_ = false;
+            RCLCPP_INFO(get_logger(), "finished, at least %u ms were waiting in the engine", lowest_);
+            lowest_ = capacity;
+            finish(handles_.front(), Follow::Result::SUCCESSFUL, "");
+            handles_.clear();
+        }
+    }
+
+    WMX3Api api_;
+    CoreMotion motion_{&api_};
+    CyclicBuffer buffer_{&api_};
+    AxisSelection axes_;
+    std::mutex mutex_;
+    Plan plan_;
+    rclcpp_action::GoalUUID goal_{};
+    int lead_ = 50, queued_ = 0;  // Cycles.
+    unsigned int lowest_ = capacity;
+    bool running_ = false, stopping_ = false;
+    std::vector<CyclicBufferMultiAxisCommands> commands_;
+    std::vector<std::shared_ptr<Handle>> handles_;
+    std::atomic<bool> closing_{false};
+    std::thread filler_;
+    rclcpp_action::Server<Follow>::SharedPtr server_;
+};
+
+int main(int argc, char** argv) {
+    rclcpp::init(argc, argv);
+    int code = 0;
+    try {
+        rclcpp::spin(std::make_shared<SeamlessTrajectory>());
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << std::endl;
+        code = 1;
+    }
+    rclcpp::shutdown();
+    return code;
+}

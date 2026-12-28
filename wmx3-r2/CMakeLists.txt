@@ -29,5 +29,12 @@ target_compile_definitions(path_output PRIVATE WMX3_SDK_PATH="${WMX3_SDK_PATH}/"
 ament_target_dependencies(path_output rclcpp rclcpp_action control_msgs)
 target_link_libraries(path_output coremotionapi eventapi ioapi wmx3api imdll dl rt)
 
-install(TARGETS observe record_cycles path_output DESTINATION lib/${PROJECT_NAME})
+add_executable(seamless_trajectory arm/seamless_trajectory.cpp)
+target_include_directories(seamless_trajectory PRIVATE ${WMX3_SDK_PATH}/include)
+target_link_directories(seamless_trajectory PRIVATE ${WMX3_SDK_PATH}/lib)
+target_compile_definitions(seamless_trajectory PRIVATE WMX3_SDK_PATH="${WMX3_SDK_PATH}/")
+ament_target_dependencies(seamless_trajectory rclcpp rclcpp_action control_msgs)
+target_link_libraries(seamless_trajectory cyclicbufferapi coremotionapi wmx3api imdll dl rt)
+
+install(TARGETS observe record_cycles path_output seamless_trajectory DESTINATION lib/${PROJECT_NAME})
 ament_package()
