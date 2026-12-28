@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has nine experiments: a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has ten experiments: a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -160,6 +160,20 @@ python3 arm/sudden_box.py slow.csv 0.57 2 0.03 0.3
 The arguments are the seconds from the start of the motion to the box, how to plan again (0: only stop, 1: leave it to MoveIt 2, 2: also make the margin smaller), the margin in meters, and the speed limit in rad/s.
 
 MoveIt 2 cancels the trajectory and WMX R2 calls `Stop`, which brakes at about the maximum acceleration of the trajectory. With the box at about 23 mm, the first command stops 12 to 14 mm inside it, and the second stops 8 mm before it and then goes around.
+
+## Between two boxes
+
+`arm/two_boxes.py` hangs a second box above the first. The arguments are the space between them in meters, whether to stop at a waypoint between them (1 or 0), and the number of round trips (0: only from A to B). **Simulation only.** Start `./launch.sh arm` and `arm/moveit/moveit.launch.py` as above. Record each run with `python3 arm/record_joints.py free.csv` (then `way.csv`) in another terminal:
+
+```bash
+python3 arm/two_boxes.py 0.25 0
+python3 arm/two_boxes.py 0.25 1
+/opt/rerun-venv/bin/python arm/two_boxes_to_rrd.py 0.25 free.csv "A to B" way.csv "A to B, through the space" movensys-manipulator two.rrd
+```
+
+Without the waypoint, MoveIt 2 usually goes around the near side: in 40 plans each, it went between the boxes 14 times at 40 cm and never at 25 cm. With the waypoint, the arm also goes through 16 cm.
+
+MoveIt 2 keeps a box after the program ends, so the program removes the upper box at the end. If you stop it by force, restart `moveit.launch.py`.
 
 ## From the command line to a program
 

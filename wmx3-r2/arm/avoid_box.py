@@ -46,6 +46,14 @@ def add_box(name, size, center):
     call(scene_client, ApplyPlanningScene.Request(scene=scene))
 
 
+def remove_box(name):
+    """MoveIt 2 remembers every obstacle until it is removed, even after this program ends."""
+    scene = PlanningScene(is_diff=True)
+    scene.world.collision_objects = [CollisionObject(id=name, operation=CollisionObject.REMOVE)]
+    scene.world.collision_objects[0].header.frame_id = 'Link0'
+    call(scene_client, ApplyPlanningScene.Request(scene=scene))
+
+
 def hits(angles):
     """Ask MoveIt 2 whether the arm touches something at these joint angles."""
     state = RobotState()

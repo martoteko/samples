@@ -11,11 +11,10 @@ import time
 
 import numpy as np
 import rclpy
-from moveit_msgs.msg import CollisionObject, MoveItErrorCodes, PlanningScene
-from moveit_msgs.srv import ApplyPlanningScene
+from moveit_msgs.msg import MoveItErrorCodes
 from sensor_msgs.msg import JointState
 
-from avoid_box import BOX_CENTER, BOX_SIZE, add_box, avoid, call, hits, mover, request_to, scene_client
+from avoid_box import BOX_CENTER, BOX_SIZE, add_box, avoid, hits, mover, remove_box, request_to
 from kinematics import flange, solve
 from move_arm import A, B, NAMES, READY, current, node
 
@@ -26,13 +25,6 @@ state = {'box': 0}
 def receive(message):
     angles = dict(zip(message.name, message.position))
     rows.append([time.monotonic(), *(angles[name] for name in NAMES), state['box']])
-
-
-def remove_box():
-    scene = PlanningScene(is_diff=True)
-    scene.world.collision_objects = [CollisionObject(id='box', operation=CollisionObject.REMOVE)]
-    scene.world.collision_objects[0].header.frame_id = 'Link0'
-    call(scene_client, ApplyPlanningScene.Request(scene=scene))
 
 
 def wait_until(condition):
@@ -93,7 +85,7 @@ if __name__ == '__main__':
     a, b = solve(A, down, READY), solve(B, down, READY)
     add_box('floor', [2, 2, 0.02], [0, 0, -0.02])
     add_box('box', BOX_SIZE, BOX_CENTER)
-    remove_box()
+    remove_box('box')
     avoid(a)
     time.sleep(0.3)
     print('MoveIt 2 error_code', move(b, delay, replan, margin, speed))

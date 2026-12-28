@@ -30,14 +30,15 @@ def surface(path, count=6000):
     return a[pick] + u * (b - a)[pick] + v * (c - a)[pick]
 
 
-def distance(points, angles):
-    """From the arm to the box [mm]. Negative: how deep the arm is inside."""
+def distance(points, angles, boxes=((BOX_SIZE, BOX_CENTER),)):
+    """From the arm to the nearest box [mm]. Negative: how deep the arm is inside."""
     position, orientation, nearest = np.zeros(3), np.eye(3), np.inf
     for (xyz, rpy), angle, link in zip(JOINTS, angles, points):
         position = position + orientation @ np.array(xyz)
         orientation = orientation @ rotation(*rpy) @ rotation(0, 0, angle)
-        outside = np.abs(link @ orientation.T + position - BOX_CENTER) - BOX_SIZE / 2
-        nearest = min(nearest, (np.linalg.norm(np.maximum(outside, 0), axis=1) + np.minimum(outside.max(axis=1), 0)).min())
+        for size, center in boxes:
+            outside = np.abs(link @ orientation.T + position - center) - size / 2
+            nearest = min(nearest, (np.linalg.norm(np.maximum(outside, 0), axis=1) + np.minimum(outside.max(axis=1), 0)).min())
     return nearest * 1000
 
 
