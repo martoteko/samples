@@ -129,7 +129,18 @@ CASES = {
     "wait-homing-result": (["homewait-done", "homewait-stopped", "homewait-error"], None),
     "trigger-target-change": (["trigtarget-dist-1000", "trigtarget-dist-1500", "trigtarget-dist-600", "trigtarget-time-1500", "trigtarget-time-600"], None),
     "slowdown-buffer-sleep": (["slowsleep-1", "slowsleep-2"], None),
+    "acceleration-time-shape": (["acctime-trapezoid", "acctime-parabolic", "acctime-sine", "acctime-scurve"], "acceleration"),
+    "two-close-corners": (["twocorner-30-30", "twocorner-50-50", "twocorner-80-80", "twocorner-20-80"], "path"),
+    "pause-planned-velocity": (["planpause-plain", "planpause-before", "planpause-across", "planpause-restore"], None),
+    "long-pvt-points": (["pvtlong-additional", "pvtlong-split"], "cycles 718"),
+    "homing-limit-on": (["homelimit-from-0", "homelimit-from-350", "homelimit-from-450", "homelimit-from-450-max100"], None),
+    "gantry-home-switches": (["gantry-same", "gantry-each", "gantry-master-only", "gantry-retain"], "difference"),
+    "lookahead-sample-distance": (["sampledist-0", "sampledist-100", "sampledist-20", "sampledist-5"], "acceleration"),
+    "ecam-single-turn": (["camturn-linear", "camturn-single", "camturn-single-middle"], None),
+    "near-external-limit": (["twolimit-v800", "twolimit-v1500", "twolimit-v1500-near", "twolimit-v1500-external"], "acceleration"),
 }
+# Cases whose recording leaves out the move to the starting position.
+FROM_START = {"single-turn-half-turn", "ecam-single-turn", "homing-limit-on"}
 COLORS = [[31, 119, 180], [255, 127, 14], [44, 160, 44]]
 
 
@@ -150,9 +161,8 @@ def record(case, source, output):
         columns = []
         for mode in modes:
             rows = load(source / f"{mode}.csv")
-            if case == "single-turn-half-turn":
-                # Exclude the move that sets up the starting coordinate.
-                start = next(i for i, row in enumerate(rows) if "read start:" in row["event"])
+            if case in FROM_START:
+                start = next(i for i, row in enumerate(rows) if "read start" in row["event"])
                 rows = rows[start:]
             axes = sum(k.endswith("_command") for k in rows[0])
             ms = float(rows[0]["cycle_ms"])

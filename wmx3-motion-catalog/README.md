@@ -98,6 +98,7 @@ Some modes react to the motion from the application, so their exact cycles depen
 - `slowdown.cpp`: motion slowdown factor. In the stop modes, `waitN` is the number of cycles between the position advancing to 500 and the call. `slowfactor-stop-4-wait0`, `-wait2`, `-wait3`, the `slowfactor-quickstop-*` modes and `slowfactor-zero`, which checks that 0 is rejected, have no Rerun case. The call can reach the engine a cycle late, so check the cycle in the CSV.
 - `followups.cpp`: jerk ratio and sine profiles, VT and AT commands, time triggers under a slowdown factor, and a stop bit in user memory. `stopbit-event-2`, `-3` and `stopbit-app-2`, `-3` repeat the first run and have no Rerun case. The bit is set through a second `CreateDevice` connection in the same program.
 - `waits_triggers.cpp`: `Wait` during homing, triggers whose reference axis changes its target, and `Sleep` in the API buffer under a slowdown factor. `trigtarget-time-1000` has no Rerun case.
+- `practical.cpp`: acceleration shapes set by time, close path corners, a pause around a planned velocity change, long PVT data, homing past the switch, gantry homing, the lookahead sample distance, a single-turn E-CAM slave and two-stage limits. Home, limit and input switches are simulated from the application, about a cycle late. `acctime-scurve-200`, `twocorner-100-100`, `planpause-after`, `pvtlong-buffer4096`, which checks an error, and `sampledist-1` have no Rerun case.
 - `to_rrd.py`: Rerun conversion.
 - `to_spline_move_rrd.py`: comparison and Rerun conversion for `splinemove-*`.
 
@@ -222,3 +223,12 @@ The CSV holds command and feedback positions, command velocity and both operatio
 | `wait-homing-result` | `homewait-done`, `homewait-stopped`, `homewait-error` | Can the return value of Wait tell whether homing succeeded? |
 | `trigger-target-change` | `trigtarget-dist-1000`, `trigtarget-dist-1500`, `trigtarget-dist-600`, `trigtarget-time-1500`, `trigtarget-time-600` | Does a reserved trigger follow when its reference axis changes its target? |
 | `slowdown-buffer-sleep` | `slowsleep-1`, `slowsleep-2` | Does a slowdown factor stretch Sleep in the API buffer? |
+| `acceleration-time-shape` | `acctime-trapezoid`, `acctime-parabolic`, `acctime-sine`, `acctime-scurve` | With the same acceleration time, how does the peak acceleration depend on the profile? |
+| `two-close-corners` | `twocorner-30-30`, `twocorner-50-50`, `twocorner-80-80`, `twocorner-20-80` | What happens when the smoothing radii of two close corners do not fit between them? |
+| `pause-planned-velocity` | `planpause-plain`, `planpause-before`, `planpause-across`, `planpause-restore` | Does a planned velocity change survive a pause just before its position? |
+| `long-pvt-points` | `pvtlong-additional`, `pvtlong-split` | How do you run more PVT points than one command holds without stopping? |
+| `homing-limit-on` | `homelimit-from-0`, `homelimit-from-350`, `homelimit-from-450`, `homelimit-from-450-max100` | Can homing find the home switch when it starts past the switch or on the limit switch? |
+| `gantry-home-switches` | `gantry-same`, `gantry-each`, `gantry-master-only`, `gantry-retain` | What happens in gantry homing when the two home switches turn on at different positions? |
+| `lookahead-sample-distance` | `sampledist-0`, `sampledist-100`, `sampledist-20`, `sampledist-5` | Why does a lookahead path not reach the acceleration you set? |
+| `ecam-single-turn` | `camturn-linear`, `camturn-single`, `camturn-single-middle` | Which way does a single-turn E-CAM slave turn between two table points? |
+| `near-external-limit` | `twolimit-v800`, `twolimit-v1500`, `twolimit-v1500-near`, `twolimit-v1500-external` | How far does an axis go with a near limit switch and an external limit switch? |

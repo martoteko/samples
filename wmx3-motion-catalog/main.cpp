@@ -210,12 +210,13 @@ void Session::until(const std::string& what, const std::function<bool(const Core
 void Session::settle() {
     auto still = std::chrono::steady_clock::now();
     const auto deadline = still + 8s;
-    while (std::chrono::steady_clock::now() - still < 40ms) {
+    while (true) {
         const auto s = status();
         const auto now = std::chrono::steady_clock::now();
         for (int i = 0; i < axis_count; ++i) {
             if (std::abs(s.axesStatus[i].velocityCmd) > 1e-6) still = now;
         }
+        if (now - still >= 40ms) return;  // Judged on a fresh status, even if this thread was held up.
         if (now > deadline) throw std::runtime_error("Axes did not come to rest");
         std::this_thread::sleep_for(1ms);
     }
