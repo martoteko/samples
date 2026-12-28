@@ -26,13 +26,13 @@ def boxes(space):
 
 
 def crossings(path):
-    """Rows of each move between A and B, without the approach to A. A stop between the boxes does not end a move."""
+    """Rows of each move between A and B, from the first one that starts at A. A stop between the boxes does not end a move."""
     seconds, angles = read(path)
     tips = np.array([flange(a)[0] for a in angles])
     found, begin = [], None
     at_end = [min(np.linalg.norm(tip - end) for end in (A, B)) < 0.005 for tip in tips]
     for first, last in split(angles):
-        if begin is None and at_end[first]:
+        if begin is None and at_end[first] and (found or np.linalg.norm(tips[first] - A) < 0.005):
             begin = first
         if begin is not None and at_end[last]:
             found.append((begin, last))

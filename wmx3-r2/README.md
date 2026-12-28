@@ -171,7 +171,7 @@ python3 arm/two_boxes.py 0.25 1
 /opt/rerun-venv/bin/python arm/two_boxes_to_rrd.py 0.25 free.csv "A to B" way.csv "A to B, through the space" movensys-manipulator two.rrd
 ```
 
-Without the waypoint, MoveIt 2 usually goes around the near side: in 40 plans each, it went between the boxes 14 times at 40 cm and never at 25 cm. With the waypoint, the arm also goes through 16 cm.
+`python3 arm/plan_two_boxes.py plans.csv` only asks for 40 plans at each of six spaces, without moving the arm. In three such runs (120 plans each), the hand went between the boxes 63 times at 40 cm, 8 times at 25 cm, and never at 20 cm; it usually goes around the near side. With the waypoint, the arm also goes through 16 cm.
 
 MoveIt 2 keeps a box after the program ends, so the program removes the upper box at the end. If you stop it by force, restart `moveit.launch.py`.
 
