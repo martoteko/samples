@@ -1,0 +1,203 @@
+# WMX R2 (ROS 2) in Simulation
+
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has ten experiments: a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+
+It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
+
+## Setup without Docker
+
+Tried on Ubuntu 24.04 (x86_64), a kernel without PREEMPT_RT, WMX3 3.7.0.0, ROS 2 Jazzy, and WMX R2 at commit `ae97abc`.
+
+1. Install WMX3: `sudo ../wmx3-single-axis/setup-linux.sh`
+2. Add the ROS 2 apt source as described in the [ROS 2 documentation](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html), then install the packages:
+
+```bash
+sudo apt-get install -y --no-install-recommends \
+  ros-jazzy-ros-base ros-jazzy-ros2launch ros-jazzy-rmw-cyclonedds-cpp \
+  ros-jazzy-ros2-control ros-jazzy-ros2-controllers ros-jazzy-xacro \
+  ros-jazzy-robot-state-publisher ros-jazzy-joint-state-publisher \
+  ros-jazzy-topic-tools ros-jazzy-ros-testing ros-jazzy-ros2cli-common-extensions \
+  python3-colcon-common-extensions
+```
+
+3. Build a workspace that holds WMX R2 and this directory:
+
+```bash
+mkdir -p ~/ws/src
+git clone https://github.com/movensys/wmx-r2 ~/ws/src/wmx-r2
+git -C ~/ws/src/wmx-r2 checkout ae97abcc2eea1bced7c870d0d37afe61568fa488
+ln -s "$PWD" ~/ws/src/wmx3-r2
+cd ~/ws
+source /opt/ros/jazzy/setup.bash
+colcon build --packages-select wmx_r2_message wmx_r2_package wmx_r2_observe
+```
+
+WMX3 is installed in Simulation by `setup-linux.sh`. The launch files start the engine, so do not start it yourself.
+
+## Run
+
+Start the launch file in one terminal and wait until the nodes report `activate done`:
+
+```bash
+source env.sh
+./launch.sh arm     # or: diff, general
+```
+
+Run the modes in another terminal. The program never overwrites a CSV:
+
+```bash
+source env.sh
+ros2 run wmx_r2_observe observe logs 1 goal-complete goal-stopped
+```
+
+`1` is the run number added to the file name. End the launch file with Ctrl+C and wait until `pgrep wmx3_engine` prints nothing before starting another one. A second launch on top of an engine that is still shutting down gave results that made no sense.
+
+| Launch | Modes | What is compared |
+| --- | --- | --- |
+| `general` | `service-pos` `api-pos` | `/wmx/axes/start_pos` for two axes, and one `StartPos` call for two axes |
+| `general` | `terminal-pos` `api-one` | a move of axis 0 that you send from another terminal, and the same move with one `StartPos` call |
+| `diff` | `stamp-now` `stamp-zero` `stamp-ahead-1000` `stamp-ahead-3000` `stamp-behind-220` `stamp-behind-500` | the header stamp of `/cmd_vel_safe`, shifted by the number of milliseconds; the publisher falls silent after two seconds |
+| `diff` | `stop-message` | a zero velocity as the last message |
+| `arm` | `first-current` `first-missing` `first-stale` `first-fresh` | the first point of the trajectory |
+| `arm` | `two-points` `one-point` | trajectories with fewer than three points |
+| `arm` | `goal-complete` `goal-wide` | a goal that runs to the end, with an in-position width of 0.001 and 1000 |
+| `arm` | `goal-stopped` `goal-canceled` `goal-servo-off` | `/wmx/axes/stop`, a cancel request, and servo-off halfway through the goal |
+| `arm` | `goal-second` | a second goal sent halfway through the first |
+| `arm` | `next-after-stop` `next-after-servo-off` | the same goal again after a servo-off, with and without a stop before it |
+
+`terminal-pos` sends nothing. It waits up to 60 seconds for you to move axis 0:
+
+```bash
+source env.sh
+ros2 service call /wmx/axes/start_pos wmx_r2_message/srv/StartAxesPose \
+  "{axis: [0], target: [1000.0], velocity: [1000.0], acc: [10000.0], dec: [10000.0]}"
+```
+
+`send_goal.sh` sends a trajectory from the command line while `arm` is running: `./send_goal.sh 0.0 0.5 1.0` moves joint1 from 0 to 1 rad in four seconds. The first number has to be the current position. Ctrl+C cancels the goal.
+
+**Restart the launch file after `goal-servo-off` and `next-after-servo-off`.** They leave the engine in a state where a spline command no longer moves the axes.
+
+## The arm in 3D
+
+`arm/` moves a Dobot CR3A from Python: from upright to A, from A to B with only the joint angles, back to A with the flange in a straight line, and upright again. Start `./launch.sh arm`, then use two more terminals. The arm has to be upright at the start (all joints at 0), as it is after a launch.
+
+```bash
+source env.sh
+python3 arm/record_joints.py arm.csv
+```
+
+```bash
+source env.sh
+python3 arm/move_arm.py
+```
+
+The recorder waits for the first motion and ends two seconds after the last one. It writes the time in seconds and `/joint_states`, the joint angles in radians, about 100 times per second.
+
+`arm_to_rrd.py` turns the CSV into a Rerun recording with a 3D model. The model is in [movensys-manipulator](https://github.com/movensys/movensys-manipulator) (MIT License), which we used at commit `2950c6b`:
+
+```bash
+git clone https://github.com/movensys/movensys-manipulator
+/opt/rerun-venv/bin/python arm/arm_to_rrd.py arm.csv movensys-manipulator arm.rrd
+```
+
+The joint origins and limits in `arm/kinematics.py` come from the same model. Nothing in these programs checks for collisions, and the example parameters of WMX R2 leave the software limits off. **Do not use them on a real robot.**
+
+In three runs, the flange left the straight line by up to 99.7 mm with only the joint angles, and by less than 0.1 mm with 31 calculated points. `python3 arm/move_arm.py 5` uses 5 points on the line instead of 31. In three runs each, 3, 5, 7 and 11 points left the line by up to 11.0, 4.4, 1.1 and 0.15 mm, and 31 and 61 points by less than 0.01 mm.
+
+### Smoothness
+
+The second and third arguments of `move_arm.py` are the number of points for the move by joint angles (3) and the seconds between A and B (3.0). `record_cycles` is a C++ program that is built together with `observe`. It writes the commanded position [rad] and velocity [rad/s] of the six joints in every engine cycle, because `/joint_states` is too coarse for accelerations. Start it before the arm, in place of `record_joints.py`:
+
+```bash
+ros2 run wmx_r2_observe record_cycles cycles-3.csv     # then: python3 arm/move_arm.py 31 3
+ros2 run wmx_r2_observe record_cycles cycles-31.csv    # then: python3 arm/move_arm.py 31 31
+/opt/rerun-venv/bin/python arm/cycles_to_rrd.py cycles-3.csv cycles-31.csv smoothness.rrd
+```
+
+With 3 points the acceleration jumps from 0 to 0.94 rad/s² when the move starts, and back when it ends. With 31 points it starts and ends near 0. At `31 31 1.5`, half the time, the joints reach 5.9 rad/s² and WMX R2 reports no error.
+
+## Around a box with MoveIt 2
+
+`arm/avoid_box.py` puts a box between A and B. The arm first repeats the straight line, which goes through the box, and then returns around it on a trajectory from MoveIt 2. **Simulation only.**
+
+Install MoveIt 2 (we used 2.12.4) and build the model of the arm:
+
+```bash
+sudo apt install ros-jazzy-moveit-ros-move-group ros-jazzy-moveit-planners-ompl ros-jazzy-moveit-kinematics ros-jazzy-moveit-simple-controller-manager ros-jazzy-xacro
+git clone https://github.com/movensys/movensys-manipulator
+ln -s "$PWD/movensys-manipulator/movensys_manipulator_description" ~/ws/src/
+cd ~/ws && colcon build --packages-select movensys_manipulator_description
+```
+
+Start `./launch.sh arm`, then each of these in its own terminal after `source env.sh`:
+
+```bash
+ros2 launch arm/moveit/moveit.launch.py
+python3 arm/record_joints.py box.csv
+python3 arm/avoid_box.py 0.03 0.3
+```
+
+The arguments of `avoid_box.py` are the margin around the box in meters, the seconds to average (0: MoveIt 2 sends its trajectory by itself), and a number of round trips. `python3 arm/avoid_box.py 0 0 5` goes around the box ten times without the straight line.
+
+`box_to_rrd.py` prints the smallest distance to the box in every move, and makes a Rerun recording if you name an RRD file:
+
+```bash
+/opt/rerun-venv/bin/python arm/box_to_rrd.py box.csv movensys-manipulator box.rrd
+```
+
+`arm/moveit/` describes the arm without the table and the gripper of the original model, and checks all pairs of links except neighbors. The path is different in every run. In ten moves each, the smallest distance was 1 to 36 mm with the exact box, 41 to 60 mm with a margin of 30 mm, and at least 32 mm with the margin and averaging.
+
+## A box that appears during the move
+
+`arm/sudden_box.py` lets MoveIt 2 plan from A to B without a box, and adds the box after the arm has started. It writes the joint angles to a CSV file by itself. **Simulation only: the arm can go through the box.** Start `./launch.sh arm` and `arm/moveit/moveit.launch.py` as above, then:
+
+```bash
+python3 arm/sudden_box.py fast.csv 0.5 1 0.03 1.0
+python3 arm/sudden_box.py slow.csv 0.57 2 0.03 0.3
+/opt/rerun-venv/bin/python arm/sudden_to_rrd.py fast.csv "1.0 rad/s" slow.csv "0.3 rad/s" movensys-manipulator sudden.rrd
+```
+
+The arguments are the seconds from the start of the motion to the box, how to plan again (0: only stop, 1: leave it to MoveIt 2, 2: also make the margin smaller), the margin in meters, and the speed limit in rad/s.
+
+MoveIt 2 cancels the trajectory and WMX R2 calls `Stop`, which brakes at about the maximum acceleration of the trajectory. With the box at about 23 mm, the first command stops 12 to 14 mm inside it, and the second stops 8 mm before it and then goes around.
+
+## Between two boxes
+
+`arm/two_boxes.py` hangs a second box above the first. The arguments are the space between them in meters, whether to stop at a waypoint between them (1 or 0), and the number of round trips (0: only from A to B). **Simulation only.** Start `./launch.sh arm` and `arm/moveit/moveit.launch.py` as above. Record each run with `python3 arm/record_joints.py free.csv` (then `way.csv`) in another terminal:
+
+```bash
+python3 arm/two_boxes.py 0.25 0
+python3 arm/two_boxes.py 0.25 1
+/opt/rerun-venv/bin/python arm/two_boxes_to_rrd.py 0.25 free.csv "A to B" way.csv "A to B, through the space" movensys-manipulator two.rrd
+```
+
+`python3 arm/plan_two_boxes.py plans.csv` only asks for 40 plans at each of six spaces, without moving the arm. In three such runs (120 plans each), the hand went between the boxes 63 times at 40 cm, 8 times at 25 cm, and never at 20 cm; it usually goes around the near side. With the waypoint, the arm also goes through 16 cm.
+
+MoveIt 2 keeps a box after the program ends, so the program removes the upper box at the end. If you stop it by force, restart `moveit.launch.py`.
+
+## From the command line to a program
+
+`move_axis.py` sends the same request as the `ros2 service call` above. Run it with `python3 move_axis.py` while `general` is running and the servo of axis 0 is on.
+
+## Plots
+
+```bash
+/opt/rerun-venv/bin/python to_rrd.py r2-goal-stopped logs 1 r2-goal-stopped.rrd
+```
+
+The cases are `r2-about-ros2`, `r2-axes-service`, `r2-cmd-vel-stamp`, `r2-trajectory-first-point`, `r2-goal-stopped`, and `r2-servo-off-next-goal`. A command position that is not a number breaks the line in the plot; it is `nan` or `-nan` in the CSV.
+
+## CSV columns
+
+`axis0` and `axis1` are the wheels (`diff`), joint1 and joint2 (`arm`), or plain axes (`general`). `command`, `feedback`, and `velocity` are in the user unit of the parameter file: radians for the wheels and the arm. `event` marks the cycle that the program read just before it sent a command or just after it got an answer.
+
+## The same servo-off problem without ROS
+
+`servo_off_spline.cpp` uses only the WMX3 API. It switches the servos off one axis at a time during a spline, switches them on again, and starts another spline.
+
+```bash
+g++ -std=c++17 -Wno-deprecated-declarations -I/opt/wmx3/include servo_off_spline.cpp -o servo_off_spline \
+  -L/opt/wmx3/lib -ladvancedmotionapi -lcoremotionapi -lwmx3api -limdll -pthread -ldl -lrt -Wl,-rpath,/opt/wmx3/lib
+```
+
+In three runs each, `each` left the next spline stuck at its first cycle with 3 and 6 axes, and `each` with 2 axes, `all` with 6 axes, and `stop-first` with 6 axes ran normally. In the ROS runs, and in an earlier version of this program, the command position became NaN instead of staying at the first cycle. We have not found what decides between the two. Either way the axes do not follow the spline.
