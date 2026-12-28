@@ -148,12 +148,15 @@ def record(case, source, output):
     with rr.RecordingStream(f"wmx3-{case}") as stream:
         stream.save(output)
         columns = []
+        notes = []
         for mode in modes:
             rows = load(source / f"{mode}.csv")
             if case == "single-turn-half-turn":
                 # Exclude the move that sets up the starting coordinate.
                 start = next(i for i, row in enumerate(rows) if "read start:" in row["event"])
                 rows = rows[start:]
+            notes.append(f"- {mode}.csv, {rows[0]['cycle_ms']} ms per cycle, "
+                         f"cycles {rows[0]['cycle']}–{rows[-1]['cycle']}, {len(rows)} rows")
             axes = sum(k.endswith("_command") for k in rows[0])
             ms = float(rows[0]["cycle_ms"])
             # t = 0 is the first cycle in which any axis is not idle or is moving.
@@ -179,8 +182,7 @@ def record(case, source, output):
             points = []
             for r in rows:
                 stream.set_time("time", duration=(int(r["cycle"]) - zero) * ms / 1000)
-                if extra == "input" or pulse_width or case == "single-turn-half-turn":
-                    stream.set_time("cycle_counter", sequence=int(r["cycle"]))
+                stream.set_time("cycle_counter", sequence=int(r["cycle"]))
                 if extra == "input":
                     stream.log(f"{mode}/input", rr.Scalars(int(r["input"])))
                 p = [float(r[f"axis{i}_command"]) for i in range(axes)]
@@ -228,7 +230,16 @@ def record(case, source, output):
             views += [ts("op_state", "op_state"), rrb.TextLogView(origin=f"{mode}/events", name="API calls")]
             shares = [3, 3] + [2] * (len(views) - 4) + [1.5, 1.5]
             columns.append(rrb.Vertical(*views, row_shares=shares))
-        stream.send_blueprint(rrb.Blueprint(rrb.Horizontal(*columns), collapse_panels=True))
+        tables = [
+            rrb.DataframeView(origin=f"/{mode}", name=mode,
+                             query=rrb.archetypes.DataframeQuery(timeline="cycle_counter", auto_scroll=True))
+            for mode in modes
+        ]
+        stream.log("info", rr.TextDocument("# Measurements\n\n" + "\n".join(notes),
+                                            media_type="text/markdown"), static=True)
+        tables.append(rrb.TextDocumentView(origin="/info", name="Measurements"))
+        layout = rrb.Tabs(rrb.Horizontal(*columns, name="Signals"), *tables, active_tab=0)
+        stream.send_blueprint(rrb.Blueprint(layout, rrb.TimePanel(timeline="time", state="collapsed"), collapse_panels=True))
 
 
 if __name__ == "__main__":

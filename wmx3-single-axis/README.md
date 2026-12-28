@@ -258,3 +258,22 @@ Use Simulation. Run each mode with a new CSV named after the mode, then run
 The retry CSV records the original append code and both retry codes.
 Before/After markers correspond to status reads. Output modes use the
 simulated output bit and restore its prior byte at shutdown.
+
+## Inspect and summarize a recording
+
+Keep `analysis_views.py` next to the three converters for single-axis, corner and linear comparisons.
+On the Motion tab, scrub the elapsed timeline to move the orange command and blue feedback dots on the XY paths.
+The single-axis plot shows signed command minus feedback. Measurements reports peak absolute and RMS error in position units.
+The single-axis statistics include the entire CSV, including idle cycles. XY statistics use Euclidean distances during the plotted speed interval.
+
+To recalculate statistics from the recorded values, install the optional catalog dependencies and run the reader locally.
+
+```sh
+python -m pip install 'rerun-sdk[catalog]==0.47.0'
+python summarize_rrd.py comparison-states.rrd corner.rrd linear.rrd > metrics.csv
+```
+
+Pass the actual file paths. The reader opens a temporary loopback server for each recording.
+It summarizes recorded scalar samples indexed by `cycle_counter` and pairs XY points only at matching cycles.
+XY positions are stored with single precision, so the last digits may differ from the CSV calculation.
+Use elapsed time to compare trials. Raw engine cycle numbers belong to individual trials.

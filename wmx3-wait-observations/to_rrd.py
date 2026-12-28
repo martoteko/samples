@@ -11,10 +11,13 @@ def record(output, sources):
     with rr.RecordingStream(output.stem) as recording:
         recording.save(output)
         columns = []
+        notes = []
         for source in sources:
             root = source.stem
             with source.open(newline="", encoding="utf-8") as file:
                 rows = list(csv.DictReader(file))
+            notes.append(f"- {root}.csv, {rows[0]['cycle_ms']} ms per cycle, "
+                         f"cycles {rows[0]['cycle']}–{rows[-1]['cycle']}, {len(rows)} rows")
             zero = next(int(row["cycle"]) for row in rows if "before StartPos" in row["event"])
             fields = ("command", "velocity", "op_state", "detail_op_state")
             for row in rows:
@@ -29,8 +32,17 @@ def record(output, sources):
                 *(bp.TimeSeriesView(origin=f"{root}/{field}", name=f"{root} · {field}") for field in fields),
                 bp.TextLogView(origin=f"{root}/events", name="API calls"),
             ))
+        tables = [
+            bp.DataframeView(origin=f"/{root}", name=root,
+                             query=bp.archetypes.DataframeQuery(timeline="cycle_counter", auto_scroll=True))
+            for root in (source.stem for source in sources)
+        ]
+        recording.log("info", rr.TextDocument("# Measurements\n\n" + "\n".join(notes),
+                                            media_type="text/markdown"), static=True)
+        tables.append(bp.TextDocumentView(origin="/info", name="Measurements"))
+        layout = bp.Tabs(bp.Horizontal(*columns, name="Signals"), *tables, active_tab=0)
         recording.send_blueprint(bp.Blueprint(
-            bp.Horizontal(*columns),
+            layout,
             bp.TimePanel(state="collapsed", timeline="since_start_call"),
             collapse_panels=True,
         ))
