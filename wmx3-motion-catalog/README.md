@@ -1,6 +1,8 @@
 # WMX3 motion catalog in simulation
 
 This C++ sample runs over 100 small comparisons of WMX3 motion, interpolation, synchronization, homing, compensation, buffer and event functions, and records every engine cycle. It checks the loaded platform before starting communication and requires Simulation as the only platform.
+See [Simulink trajectory playback](simulink/README.md) for the `simulink` mode. It requires a validated `points.csv` in the output directory.
+
 
 On Windows, use WMX3 3.7.0.0 Windows Edition with Simulation selected, and an x64 Visual Studio Developer PowerShell with the **Desktop development with C++** workload and Windows SDK installed. Stop any existing WMX3 communication session before running the sample.
 
@@ -97,7 +99,7 @@ Some modes react to the motion from the application, so their exact cycles depen
 - `events_buffers.cpp`: software touch probe, PSO, events and API buffer channels.
 - `slowdown.cpp`: motion slowdown factor. In the stop modes, `waitN` is the number of cycles between the position advancing to 500 and the call. `slowfactor-stop-4-wait0`, `-wait2`, `-wait3`, the `slowfactor-quickstop-*` modes and `slowfactor-zero`, which checks that 0 is rejected, have no Rerun case. The call can reach the engine a cycle late, so check the cycle in the CSV.
 - `followups.cpp`: jerk ratio and sine profiles, VT and AT commands, time triggers under a slowdown factor, and a stop bit in user memory. `stopbit-event-2`, `-3` and `stopbit-app-2`, `-3` repeat the first run and have no Rerun case. The bit is set through a second `CreateDevice` connection in the same program.
-- `waits_triggers.cpp`: `Wait` during homing, triggers whose reference axis changes its target, and `Sleep` in the API buffer under a slowdown factor. `trigtarget-time-1000` has no Rerun case.
+- `waits_triggers.cpp`: `Wait` during homing and during a move that something ends partway, triggers whose reference axis changes its target, and `Sleep` in the API buffer under a slowdown factor. `trigtarget-time-1000`, `movewait-late-off`, `movewait-late-limit` and `movewait-refused` have no Rerun case. The `movewait-late-*` modes call `Wait` 100 ms after the axis has stopped.
 - `practical.cpp`: acceleration shapes set by time, close path corners, a pause around a planned velocity change, long PVT data, homing past the switch, gantry homing, the lookahead sample distance, a single-turn E-CAM slave and two-stage limits. Home, limit and input switches are simulated from the application, about a cycle late. `acctime-scurve-200`, `twocorner-100-100`, `planpause-after`, `pvtlong-buffer4096`, which checks an error, and `sampledist-1` have no Rerun case.
 - `to_rrd.py`: Rerun conversion.
 - `to_spline_move_rrd.py`: comparison and Rerun conversion for `splinemove-*`.
@@ -221,6 +223,8 @@ The CSV holds command and feedback positions, command velocity and both operatio
 | `sine-profile` | `sine-trapezoidal`, `sine-sine`, `sine-scurve-avg5000` | How much slower is a sine profile than a trapezoidal one? |
 | `slowdown-time-trigger` | `slowtrig-comptime-1`, `slowtrig-comptime-2`, `slowtrig-remtime-1`, `slowtrig-remtime-2` | Does a slowdown factor stretch the time of a time trigger? |
 | `wait-homing-result` | `homewait-done`, `homewait-stopped`, `homewait-error` | Can the return value of Wait tell whether homing succeeded? |
+| `wait-move-zero` | `movewait-done`, `movewait-stop`, `movewait-estop`, `movewait-late-on` | Which interrupted moves still make Wait return 0? |
+| `wait-move-error` | `movewait-servooff`, `movewait-alarm`, `movewait-limit` | Which interrupted moves make Wait return an error? |
 | `trigger-target-change` | `trigtarget-dist-1000`, `trigtarget-dist-1500`, `trigtarget-dist-600`, `trigtarget-time-1500`, `trigtarget-time-600` | Does a reserved trigger follow when its reference axis changes its target? |
 | `slowdown-buffer-sleep` | `slowsleep-1`, `slowsleep-2` | Does a slowdown factor stretch Sleep in the API buffer? |
 | `acceleration-time-shape` | `acctime-trapezoid`, `acctime-parabolic`, `acctime-sine`, `acctime-scurve` | With the same acceleration time, how does the peak acceleration depend on the profile? |
@@ -232,3 +236,6 @@ The CSV holds command and feedback positions, command velocity and both operatio
 | `lookahead-sample-distance` | `sampledist-0`, `sampledist-100`, `sampledist-20`, `sampledist-5` | Why does a lookahead path not reach the acceleration you set? |
 | `ecam-single-turn` | `camturn-linear`, `camturn-single`, `camturn-single-middle` | Which way does a single-turn E-CAM slave turn between two table points? |
 | `near-external-limit` | `twolimit-v800`, `twolimit-v1500`, `twolimit-v1500-near`, `twolimit-v1500-external` | How far does an axis go with a near limit switch and an external limit switch? |
+
+The Signals tab compares trials on elapsed time. Open a trial's tab for a table indexed by its own engine cycle counter.
+Measurements lists each input file, cycle period, cycle range and row count.

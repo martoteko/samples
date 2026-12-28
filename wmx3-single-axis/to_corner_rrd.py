@@ -7,6 +7,8 @@ import numpy as np
 import rerun as rr
 import rerun.blueprint as bp
 
+import analysis_views as analysis
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -17,6 +19,7 @@ def main():
         parser.error("Output already exists")
     rr.init("WMX3 L-shaped path: stop and blend")
     rr.save(args.output)
+    notes = []
     modes = (("corner-stop", "Sharp corner"), ("corner-blend", "Rounded corner"))
     for mode, _ in modes:
         with (args.directory / f"{mode}.csv").open(newline="", encoding="utf-8") as source:
@@ -45,6 +48,9 @@ def main():
             rr.TimeColumn("since_axis0_start", duration=(cycles[window] - cycles[start]) * periods[0] / 1000),
             rr.TimeColumn("cycle_counter", sequence=cycles[window]),
         ]
+        analysis.log_positions(mode, xy, window, indexes)
+        error = np.linalg.norm(xy["command"][window] - xy["feedback"][window], axis=1)
+        notes.append(analysis.summary(mode, periods[0], error))
         for path, label, values, color in (
             ("x", "Axis 0", vx, [240, 112, 30]),
             ("y", "Axis 1", vy, [42, 167, 224]),
@@ -61,16 +67,17 @@ def main():
               f"peak {speeds.max():.2f} units/s")
 
     time_axis = bp.TimeAxis(link="LinkToGlobal")
+    plots = bp.Horizontal(*[
+        bp.Vertical(
+            bp.Spatial2DView(name=f"{title} | XY (orange: command, blue: feedback, gray: reference)",
+                             origin=f"/{mode}/xy", visual_bounds=bp.VisualBounds2D(
+                                 x_range=[-35, 1035], y_range=[-535, 35])),
+            bp.TimeSeriesView(name=f"{title} | Command speed", origin=f"/{mode}/speed",
+                              axis_x=time_axis, axis_y=bp.ScalarAxis(range=[-100, 5100])),
+        ) for mode, title in modes
+    ], name="Motion")
     rr.send_blueprint(bp.Blueprint(
-        bp.Horizontal(*[
-            bp.Vertical(
-                bp.Spatial2DView(name=f"{title} | XY (orange: command, blue: feedback, gray: reference)",
-                                 origin=f"/{mode}/xy", visual_bounds=bp.VisualBounds2D(
-                                     x_range=[-35, 1035], y_range=[-535, 35])),
-                bp.TimeSeriesView(name=f"{title} | Command speed", origin=f"/{mode}/speed",
-                                  axis_x=time_axis, axis_y=bp.ScalarAxis(range=[-100, 5100])),
-            ) for mode, title in modes
-        ]),
+        analysis.with_summary(plots, notes, "XY distance between command and feedback over the displayed speed interval"),
         bp.TimePanel(timeline="since_axis0_start"),
     ))
     rr.get_global_data_recording().flush()

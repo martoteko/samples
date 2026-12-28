@@ -7,6 +7,8 @@ import numpy as np
 import rerun as rr
 import rerun.blueprint as bp
 
+import analysis_views as analysis
+
 MODES = (
     ("position", "1. One-way positioning"),
     ("wait", "2. Round trip: app issues return after Wait"),
@@ -31,19 +33,7 @@ def main():
 
     rr.init("WMX3 single-axis simulation")
     rr.save(args.output)
-    axis = bp.TimeAxis(link="LinkToGlobal")
-    rr.send_blueprint(bp.Blueprint(
-        bp.Horizontal(*[
-            bp.Vertical(
-                bp.TimeSeriesView(name=f"{title} | Position", origin=f"/{mode}/position", axis_x=axis),
-                bp.TimeSeriesView(name=f"{title} | Command velocity", origin=f"/{mode}/velocity", axis_x=axis),
-                bp.StateTimelineView(name=f"{title} | Axis states", origin=f"/{mode}/state", time_view=axis),
-            )
-            for mode, title in MODES
-        ]),
-        bp.TimePanel(timeline="since_outbound_start"),
-    ))
-
+    notes = []
     for mode, _ in MODES:
         with (args.directory / f"{mode}.csv").open(newline="", encoding="utf-8") as source:
             rows = list(csv.DictReader(source))
@@ -73,6 +63,9 @@ def main():
             rr.send_columns(entity, indexes=indexes(slice(None)), columns=rr.Scalars.columns(
                 scalars=[float(row[field]) for row in rows]
             ))
+        error = np.array([float(row["command"]) - float(row["feedback"]) for row in rows])
+        rr.send_columns(f"{mode}/error", indexes=indexes(slice(None)), columns=rr.Scalars.columns(scalars=error))
+        notes.append(analysis.summary(mode, cycle_ms, error))
         for lane, (field, labels) in STATES.items():
             values = np.array([int(row[field]) for row in rows])
             transitions = np.r_[0, np.flatnonzero(np.diff(values)) + 1]
@@ -84,6 +77,21 @@ def main():
         if len(reverse):
             last_out = outbound[outbound < reverse[0]][-1]
             print(f"{mode}: {(cycles[reverse[0]] - cycles[last_out]) * cycle_ms:g} ms between moving samples")
+    axis = bp.TimeAxis(link="LinkToGlobal")
+    plots = bp.Horizontal(*[
+        bp.Vertical(
+            bp.TimeSeriesView(name=f"{title} | Position", origin=f"/{mode}/position", axis_x=axis),
+            bp.TimeSeriesView(name=f"{title} | Command velocity", origin=f"/{mode}/velocity", axis_x=axis),
+            bp.TimeSeriesView(name=f"{title} | Command − feedback", origin=f"/{mode}/error", axis_x=axis),
+            bp.StateTimelineView(name=f"{title} | Axis states", origin=f"/{mode}/state", time_view=axis),
+        )
+        for mode, title in MODES
+    ], name="Motion")
+    rr.send_blueprint(bp.Blueprint(
+        analysis.with_summary(plots, notes, "Command minus feedback over the full CSV"),
+        bp.TimePanel(timeline="since_outbound_start"),
+    ))
+
     rr.get_global_data_recording().flush()
 
 

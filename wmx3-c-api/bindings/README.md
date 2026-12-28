@@ -10,6 +10,11 @@
 | [python/](python/README.md) | 実装済み | Python 3.10+、ctypes |
 | [julia/](julia/README.md) | 実装済み | Julia 1.10 以上、@ccall、Unitful.jl、Simulation 専用 |
 | [java/](java/README.md) | 実装済み | JDK 25、FFM API、Simulation 専用 |
+| [v/](v/README.md) | 実装済み | V、V の `!Wait` は失敗を呼び出し元に伝えます。時間切れは列挙値として残り、ログの読み出しを続けられます。 Simulation 専用 |
+| [haskell/](haskell/README.md) | 実装済み | Haskell、Haskell は待機結果を純粋関数で判定し、途中で例外が起きたときの切断を `bracket_` に任せます。 Simulation 専用 |
+| [typescript/](typescript/README.md) | 実装済み | TypeScript、TypeScript の `kind` で分岐すると、時間切れのときだけ待機幅 `ms` を参照できます。 Simulation 専用 |
+| [javascript/](javascript/README.md) | 実装済み | JavaScript、JavaScript の `for await` で読み出した件数を足すと、移動中と停止後のログを同じループで集計できます。 Simulation 専用 |
+| [elixir/](elixir/README.md) | 実装済み | Elixir、Elixir では Port の応答を照合し、時間切れならログを読み、エラーならその命令とコードを返します。 Simulation 専用 |
 | [carbon/](carbon/README.md) | 実験版 | Carbon、Carbon から C ヘッダーを読み込んで待機結果を分解する、Simulation 専用 |
 | [d/](d/README.md) | 実装済み | D、D の Duration で待機時間の切り捨てを防ぐ、Simulation 専用 |
 | [odin/](odin/README.md) | 実装済み | Odin、Odin の distinct で軸とチャンネルを区別する、Simulation 専用 |

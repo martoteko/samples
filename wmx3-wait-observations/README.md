@@ -12,3 +12,6 @@ python to_rrd.py wait-start-conditions.rrd capture/wait-condition-idle.csv captu
 ```
 
 The CSV cycle is the engine cycle. API calls are bracketed by status reads. Return events mark the first cycle observed after each call. The engine and application are asynchronous.
+
+The Signals tab compares trials on elapsed time. Open a trial's tab for a table indexed by its own engine cycle counter.
+Measurements lists each input file, cycle period, cycle range and row count.

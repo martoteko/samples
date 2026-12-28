@@ -269,6 +269,10 @@ int main(int argc, char** argv) {
             if (!catalog.count(argv[i])) throw std::runtime_error(std::string("Unknown mode: ") + argv[i]);
         }
         const std::filesystem::path directory = argv[2];
+        for (int i = 3; i < argc; ++i) {
+            const auto& prepare = catalog.at(argv[i]).prepare;
+            if (prepare) prepare(directory);
+        }
         std::filesystem::create_directories(directory);
         auto session = std::make_unique<Session>();
         session->open(std::filesystem::absolute(argv[1]));

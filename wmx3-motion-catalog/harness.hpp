@@ -137,6 +137,8 @@ struct Experiment {
     int axes;
     std::function<void(Session&)> run;
     bool log_input = false;
+    // Validate external inputs before the session can start communication.
+    std::function<void(const std::filesystem::path&)> prepare = {};
 };
 using Catalog = std::map<std::string, Experiment>;
 

@@ -52,6 +52,9 @@ with rr.RecordingStream("wmx3-r2-arm") as stream:
         stream.log(f"distance/{name}", rr.SeriesLines(colors=color, widths=2.5), static=True)
     for i in range(last):
         stream.set_time("time", duration=seconds[i])
+        # A moving 100 ms window over the recorded samples, including pauses.
+        first = np.searchsorted(seconds, seconds[i] - 0.1)
+        stream.log("arm/recent", rr.Points3D(tips[first:i + 1], radii=0.006, colors=(40, 200, 125)))
         for j in range(6):
             stream.log(f"angle/joint{j + 1}", rr.Scalars(np.degrees(angles[i, j])))
         for name, (begin, end) in (("joints", moves[1]), ("line", moves[2])):
@@ -60,14 +63,21 @@ with rr.RecordingStream("wmx3-r2-arm") as stream:
     for name, (begin, end) in (("joints", moves[1]), ("line", moves[2])):
         print(name, "seconds", round(seconds[end] - seconds[begin], 2), "largest distance from the line [mm]", round(offset[begin:end + 1].max(), 2))
 
+    notes = [f"# {source.name}", f"{last} samples over {seconds[last-1] - seconds[0]:.3f} s.",
+             "Green dots show flange samples from the last 100 ms."]
+    for name, (begin, end) in (("Joint motion", moves[1]), ("Linear motion", moves[2])):
+        notes.append(f"{name} took {seconds[end] - seconds[begin]:.3f} s. "
+                     f"Maximum distance from line AB was {offset[begin:end + 1].max():.3f} mm.")
+    stream.log("info", rr.TextDocument("\n\n".join(notes), media_type="text/markdown"), static=True)
+    motion = rrb.Horizontal(
+        rrb.Spatial3DView(
+            origin="arm", name="CR3A | Green: last 100 ms", line_grid=rrb.LineGrid3D(spacing=0.1),
+            eye_controls=rrb.EyeControls3D(position=(1.05, 0.2, 0.9), look_target=(0.1, -0.02, 0.32), eye_up=(0, 0, 1))),
+        rrb.Vertical(
+            rrb.TimeSeriesView(origin="distance", name="Distance from the straight line [mm]", plot_legend=rrb.Corner2D.RightTop),
+            rrb.TimeSeriesView(origin="angle", name="Joint angles [deg]")),
+        column_shares=[3, 2], name="Motion")
     stream.send_blueprint(rrb.Blueprint(
-        rrb.Horizontal(
-            rrb.Spatial3DView(
-                origin="arm", name="CR3A", line_grid=rrb.LineGrid3D(spacing=0.1),
-                eye_controls=rrb.EyeControls3D(position=(1.05, 0.2, 0.9), look_target=(0.1, -0.02, 0.32), eye_up=(0, 0, 1))),
-            rrb.Vertical(
-                rrb.TimeSeriesView(origin="distance", name="Distance from the straight line [mm]", plot_legend=rrb.Corner2D.RightTop),
-                rrb.TimeSeriesView(origin="angle", name="Joint angles [deg]")),
-            column_shares=[3, 2]),
+        rrb.Tabs(motion, rrb.TextDocumentView(origin="/info", name="Measurements"), active_tab=0),
         rrb.TimePanel(state="collapsed", loop_mode="all"),
         rrb.BlueprintPanel(state="collapsed"), rrb.SelectionPanel(state="collapsed")))

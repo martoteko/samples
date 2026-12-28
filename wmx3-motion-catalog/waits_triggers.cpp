@@ -68,6 +68,106 @@ static void add_waits_triggers(Catalog& m) {
     m["homewait-stopped"] = {1, home_wait(stop)};
     m["homewait-error"] = {1, home_wait(fail)};
 
+    // --- Wait(0) for a move to 1000 that finishes, or that something else ends near position 400 ---
+    enum class End { none, stop, limit, servo_off, alarm, estop };
+    // late: call Wait only 100 ms after the axis has stopped. recover: also turn the servo on again before Wait.
+    const auto move_wait = [](End ending, bool late = false, bool recover = false) {
+        return [=](S& s) {
+            auto simu = std::make_shared<simuApi::Simu>(&s.api);
+            s.defer([&s, simu] {
+                simu->SetAlarm(0, 0);
+                apply();
+                simu->ClearAlarm(0);
+                apply();
+                s.core.axisControl->ClearAmpAlarm(0);
+                apply();
+            });
+            if (ending == End::limit) {
+                const bool homed = s.axis(0).homeDone;
+                s.defer([&s, homed] { s.core.home->SetHomeDone(0, homed); });
+                check(s.core.home->SetHomeDone(0, true), "SetHomeDone");  // Soft limits need HomeDone.
+                Config::LimitParam p;
+                check(s.core.config->GetLimitParam(0, &p), "GetLimitParam");
+                p.softLimitType = Config::LimitSwitchType::Dec;
+                p.softLimitPositivePos = 400;
+                p.softLimitNegativePos = -400;
+                p.lsDec = accel;
+                check(s.core.config->SetLimitParam(0, &p), "SetLimitParam");
+            }
+            s.must("StartPos(1000)", [&] { return s.start(0, 1000); });
+            int error = 0;
+            bool reached = true;
+            std::atomic<bool> cancel{false};
+            std::thread other([&] {
+                if (ending == End::none || ending == End::limit) return;
+                CoreMotionStatus x;
+                do {
+                    if (cancel) {
+                        reached = false;
+                        return;
+                    }
+                    if ((error = s.core.GetStatus(&x))) return;
+                    std::this_thread::yield();
+                } while (x.axesStatus[0].posCmd < 400);
+                switch (ending) {
+                    case End::stop: error = s.core.motion->Stop(0); break;
+                    case End::servo_off: error = s.core.axisControl->SetServoOn(0, false); break;
+                    case End::alarm: error = simu->SetAlarm(0, 1); break;
+                    default: error = s.core.ExecEStop(EStopLevel::Level1); break;
+                }
+            });
+            // Also stops and joins the thread when a call below throws.
+            const auto finish_other = [&] {
+                cancel = true;
+                if (other.joinable()) other.join();
+            };
+            struct Guard {
+                const decltype(finish_other)& finish;
+                ~Guard() { finish(); }
+            } guard{finish_other};
+            const auto read = [&s](const std::string& when) {
+                const auto x = s.status();
+                const auto& a = x.axesStatus[0];
+                s.note(when + ": position " + text(a.posCmd) + ", servoOn " + std::to_string(a.servoOn) + ", ampAlarm " + std::to_string(a.ampAlarm) +
+                       ", emergencyStop " + std::to_string(x.emergencyStop) + ", positiveSoftLimit " + std::to_string(a.positiveSoftLimit) +
+                       ", motionComplete " + std::to_string(a.motionComplete) + ", inPos " + std::to_string(a.inPos) + ", posSet " + std::to_string(a.posSet) +
+                       ", profileTargetPos " + text(a.profileTargetPos));
+            };
+            if (late) {
+                s.until_idle();
+                std::this_thread::sleep_for(100ms);
+                if (recover) s.must("SetServoOn(true)", [&] { return s.core.axisControl->SetServoOn(0, true, timeout_ms); });
+            }
+            const int result = s.call("Wait", [&] { return s.core.motion->Wait(0, timeout_ms); });
+            read("Wait returned " + std::to_string(result));
+            finish_other();  // Wait has returned, so the axis will not get any further.
+            check(error, "Ending the move");
+            if (!reached) throw std::runtime_error("The axis stopped before position 400");
+            std::this_thread::sleep_for(50ms);
+            read("50 ms later");
+            s.call("StartPos(1200)", [&] { return s.start(0, 1200); });  // What an application would do next.
+            std::this_thread::sleep_for(50ms);
+        };
+    };
+    m["movewait-done"] = {1, move_wait(End::none)};
+    m["movewait-stop"] = {1, move_wait(End::stop)};
+    m["movewait-limit"] = {1, move_wait(End::limit)};
+    m["movewait-servooff"] = {1, move_wait(End::servo_off)};
+    m["movewait-alarm"] = {1, move_wait(End::alarm)};
+    m["movewait-estop"] = {1, move_wait(End::estop)};
+    m["movewait-late-off"] = {1, move_wait(End::servo_off, true)};
+    m["movewait-late-on"] = {1, move_wait(End::servo_off, true, true)};
+    m["movewait-late-limit"] = {1, move_wait(End::limit, true)};
+
+    // --- A move that is refused leaves motionComplete from the previous move ---
+    m["movewait-refused"] = {1, [](S& s) {
+        s.must("StartPos(500)", [&] { return s.start(0, 500); });
+        s.must("Wait", [&] { return s.core.motion->Wait(0, timeout_ms); });
+        s.must("SetServoOn(false)", [&] { return s.core.axisControl->SetServoOn(0, false, timeout_ms); });
+        const int result = s.call("StartPos(1000) servo off", [&] { return s.start(0, 1000); });
+        s.note("StartPos returned " + std::to_string(result) + ": motionComplete " + std::to_string(s.axis(0).motionComplete) + ", position " + text(s.axis(0).posCmd));
+    }};
+
     // --- Axis 1 is reserved on the remaining distance or time of axis 0, whose target then changes at 500 ---
     const auto retarget = [](TriggerType::T type, double target) {
         return [=](S& s) {

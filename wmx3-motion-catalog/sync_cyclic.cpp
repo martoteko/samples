@@ -1,5 +1,6 @@
 #include "harness.hpp"
 #include <CyclicBufferApi.h>
+#include "simulink/trajectory.hpp"
 
 namespace {
 using S = Session;
@@ -246,6 +247,31 @@ static void add_sync_cyclic(Catalog& m) {
     m["campoints-401"] = {2, sampled(401)};
 
     // --- Cyclic position buffer ---
+    auto points = std::make_shared<std::vector<double>>();
+    m["simulink"] = {1, [points](S& s) {
+        if (s.cycle_ms != 1.0) throw std::runtime_error("Expected a 1 ms cycle");
+        Stream b(s);
+        std::vector<CyclicBufferSingleAxisCommand> commands(points->size() - 1);
+        for (size_t k = 1; k < points->size(); ++k) {
+            auto& c = commands[k - 1];
+            c.type = CyclicBufferCommandType::RelativePos;
+            c.command = (*points)[k] - (*points)[k - 1];
+            c.intervalCycles = 1;
+        }
+        check(b.buffer.AddCommand(0, commands.data(), static_cast<int>(commands.size())), "AddCommand");
+        s.note(b.text());
+        s.must("Execute", [&] { return b.buffer.Execute(0); });
+        s.until("last point", [&](const auto& x) {
+            return std::abs(x.axesStatus[0].posCmd - points->back()) < 1e-7
+                && b.status().remainCount == 0;
+        });
+        s.settle();
+        s.note(b.text());
+    }, false, [points](const std::filesystem::path& dir) {
+        if (std::filesystem::exists(dir / "simulink.csv"))
+            throw std::runtime_error("Output already exists");
+        *points = read_trajectory(dir / "points.csv");
+    }};
     const auto refill = [](bool late, double max_acc) {
         return [=](S& s) {
             Stream b(s);
