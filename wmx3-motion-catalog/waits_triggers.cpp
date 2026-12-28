@@ -96,10 +96,16 @@ static void add_waits_triggers(Catalog& m) {
             }
             s.must("StartPos(1000)", [&] { return s.start(0, 1000); });
             int error = 0;
+            bool reached = true;
+            std::atomic<bool> cancel{false};
             std::thread other([&] {
                 if (ending == End::none || ending == End::limit) return;
                 CoreMotionStatus x;
                 do {
+                    if (cancel) {
+                        reached = false;
+                        return;
+                    }
                     if ((error = s.core.GetStatus(&x))) return;
                     std::this_thread::yield();
                 } while (x.axesStatus[0].posCmd < 400);
@@ -110,6 +116,15 @@ static void add_waits_triggers(Catalog& m) {
                     default: error = s.core.ExecEStop(EStopLevel::Level1); break;
                 }
             });
+            // Also stops and joins the thread when a call below throws.
+            const auto finish_other = [&] {
+                cancel = true;
+                if (other.joinable()) other.join();
+            };
+            struct Guard {
+                const decltype(finish_other)& finish;
+                ~Guard() { finish(); }
+            } guard{finish_other};
             const auto read = [&s](const std::string& when) {
                 const auto x = s.status();
                 const auto& a = x.axesStatus[0];
@@ -125,8 +140,9 @@ static void add_waits_triggers(Catalog& m) {
             }
             const int result = s.call("Wait", [&] { return s.core.motion->Wait(0, timeout_ms); });
             read("Wait returned " + std::to_string(result));
-            other.join();
+            finish_other();  // Wait has returned, so the axis will not get any further.
             check(error, "Ending the move");
+            if (!reached) throw std::runtime_error("The axis stopped before position 400");
             std::this_thread::sleep_for(50ms);
             read("50 ms later");
             s.call("StartPos(1200)", [&] { return s.start(0, 1200); });  // What an application would do next.
