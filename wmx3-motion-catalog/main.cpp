@@ -199,7 +199,7 @@ void Session::note(const std::string& text) {
 }
 
 void Session::until(const std::string& what, const std::function<bool(const CoreMotionStatus&)>& ready) {
-    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    const auto deadline = std::chrono::steady_clock::now() + 20s;  // Cycles can lag behind the clock on a virtual machine.
     while (std::chrono::steady_clock::now() < deadline) {
         if (ready(status())) return;
         std::this_thread::yield();

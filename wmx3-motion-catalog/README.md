@@ -101,6 +101,7 @@ Some modes react to the motion from the application, so their exact cycles depen
 - `followups.cpp`: jerk ratio and sine profiles, VT and AT commands, time triggers under a slowdown factor, and a stop bit in user memory. `stopbit-event-2`, `-3` and `stopbit-app-2`, `-3` repeat the first run and have no Rerun case. The bit is set through a second `CreateDevice` connection in the same program.
 - `waits_triggers.cpp`: `Wait` during homing and during a move that something ends partway, triggers whose reference axis changes its target, and `Sleep` in the API buffer under a slowdown factor. `trigtarget-time-1000`, `movewait-late-off`, `movewait-late-limit` and `movewait-refused` have no Rerun case. The `movewait-late-*` modes call `Wait` 100 ms after the axis has stopped.
 - `practical.cpp`: acceleration shapes set by time, close path corners, a pause around a planned velocity change, long PVT data, homing past the switch, gantry homing, the lookahead sample distance, a single-turn E-CAM slave and two-stage limits. Home, limit and input switches are simulated from the application, about a cycle late. `acctime-scurve-200`, `twocorner-100-100`, `planpause-after`, `pvtlong-buffer4096`, which checks an error, and `sampledist-1` have no Rerun case.
+- `setup_follow.cpp`: changing the target of a recorded move, waiting for two axes when one is stopped, a line followed by an arc, homing with a Z pulse, home shift and home position, HomeDone after servo off, arcs by radius, full circles, switching from velocity to position mode and timed jogs. The home switch and the Z pulse are simulated from the application, about a cycle late. `wait2-stop`, `wait2-alarm`, `fullcircle-through` and `jogtime-trapezoid`, which check return values, have no Rerun case.
 - `to_rrd.py`: Rerun conversion.
 - `to_spline_move_rrd.py`: comparison and Rerun conversion for `splinemove-*`.
 
@@ -236,6 +237,16 @@ The CSV holds command and feedback positions, command velocity and both operatio
 | `lookahead-sample-distance` | `sampledist-0`, `sampledist-100`, `sampledist-20`, `sampledist-5` | Why does a lookahead path not reach the acceleration you set? |
 | `ecam-single-turn` | `camturn-linear`, `camturn-single`, `camturn-single-middle` | Which way does a single-turn E-CAM slave turn between two table points? |
 | `near-external-limit` | `twolimit-v800`, `twolimit-v1500`, `twolimit-v1500-near`, `twolimit-v1500-external` | How far does an axis go with a near limit switch and an external limit switch? |
+| `recorded-target` | `dynbuf-startpos`, `dynbuf-none`, `dynbuf-before`, `dynbuf-after` | Can the target of a move already recorded in the API buffer be changed? |
+| `two-axis-wait-error` | `wait2-done`, `wait2-servooff`, `wait2-servooff-axis1`, `wait2-servooff-axis1-first` | When does Wait for two axes return if one of them loses its servo? |
+| `line-to-arc` | `linearc-wait`, `linearc-buffer`, `linearc-path`, `linearc-path-v500` | How do you run a line into an arc without stopping at the joint? |
+| `homing-z-pulse` | `homez-hs-200`, `homez-hs-206`, `homez-z-200`, `homez-z-206`, `homez-z-228`, `homez-z-232` | Does a Z pulse remove the variation of the home switch? |
+| `home-shift-position` | `homeshift-none`, `homeshift-shift50`, `homeshift-position50`, `homeshift-both` | What is the difference between homeShiftDistance and homePosition? |
+| `servo-off-home-done` | `homekeep-keep`, `homekeep-clear` | Does an axis have to be homed again after its servo was off? |
+| `arc-radius-sign` | `arcradius-cw`, `arcradius-ccw`, `arcradius-cw-minus`, `arcradius-ccw-minus` | Which of the possible arcs does a radius and an end point select? |
+| `full-circle` | `fullcircle-center-end`, `fullcircle-center-near`, `fullcircle-center-over`, `fullcircle-length` | Does an arc whose end is its start make a full circle? |
+| `velocity-to-position` | `veltopos-stop`, `veltopos-direct`, `veltopos-near` | How do you go from velocity mode to a position without stopping? |
+| `jog-run-time` | `jogtime-300`, `jogtime-300-acc200`, `jogtime-50`, `jogtime-stop` | Does the run time of a jog include acceleration and deceleration? |
 
 The Signals tab compares trials on elapsed time. Open a trial's tab for a table indexed by its own engine cycle counter.
 Measurements lists each input file, cycle period, cycle range and row count.

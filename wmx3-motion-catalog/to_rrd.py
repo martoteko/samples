@@ -140,9 +140,21 @@ CASES = {
     "lookahead-sample-distance": (["sampledist-0", "sampledist-100", "sampledist-20", "sampledist-5"], "acceleration"),
     "ecam-single-turn": (["camturn-linear", "camturn-single", "camturn-single-middle"], None),
     "near-external-limit": (["twolimit-v800", "twolimit-v1500", "twolimit-v1500-near", "twolimit-v1500-external"], "acceleration"),
+    "recorded-target": (["dynbuf-startpos", "dynbuf-none", "dynbuf-before", "dynbuf-after"], None),
+    "two-axis-wait-error": (["wait2-done", "wait2-servooff", "wait2-servooff-axis1", "wait2-servooff-axis1-first"], None),
+    "line-to-arc": (["linearc-wait", "linearc-buffer", "linearc-path", "linearc-path-v500"], "path"),
+    "homing-z-pulse": (["homez-hs-200", "homez-hs-206", "homez-z-200", "homez-z-206", "homez-z-228", "homez-z-232"], None),
+    "home-shift-position": (["homeshift-none", "homeshift-shift50", "homeshift-position50", "homeshift-both"], None),
+    "servo-off-home-done": (["homekeep-keep", "homekeep-clear"], None),
+    "arc-radius-sign": (["arcradius-cw", "arcradius-ccw", "arcradius-cw-minus", "arcradius-ccw-minus"], "path"),
+    "full-circle": (["fullcircle-center-end", "fullcircle-center-near", "fullcircle-center-over", "fullcircle-length"], "path"),
+    "velocity-to-position": (["veltopos-stop", "veltopos-direct", "veltopos-near"], "acceleration"),
+    "jog-run-time": (["jogtime-300", "jogtime-300-acc200", "jogtime-50", "jogtime-stop"], None),
 }
 # Cases whose recording leaves out the move to the starting position.
 FROM_START = {"single-turn-half-turn", "ecam-single-turn", "homing-limit-on"}
+# Cases whose paths are all drawn at the same scale: (x range, y range) with the Y axis pointing down.
+PATH_RANGE = {"arc-radius-sign": ((-90, 390), (-350, 350)), "full-circle": ((-20, 420), (-220, 220))}
 COLORS = [[31, 119, 180], [255, 127, 14], [44, 160, 44]]
 
 
@@ -229,7 +241,10 @@ def record(case, source, output):
             else:
                 views = [ts("command", f"{mode}: position"), ts("velocity", "velocity")]
             if extra == "path":
-                views.append(rrb.Spatial2DView(origin=f"{mode}/path", name="path (Y up)"))
+                bounds = PATH_RANGE.get(case)
+                views.append(rrb.Spatial2DView(
+                    origin=f"{mode}/path", name="path (Y up)",
+                    visual_bounds=rrb.VisualBounds2D(x_range=bounds[0], y_range=bounds[1]) if bounds else None))
             elif pulse_width:
                 around = [rr.TimeRangeBoundary.absolute(seconds=(first + d) * ms / 1000) for d in (-5, 25)]
                 views.append(rrb.TimeSeriesView(origin=f"{mode}/output", name="output 0.0, 30 ms close-up",
