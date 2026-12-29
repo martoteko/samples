@@ -115,6 +115,40 @@ while the interpolation profile sets the path speed.
 python to_linear_rrd.py . comparison.rrd
 ```
 
+### Replay the two moves on a 3D XY stage
+
+Run these commands in this folder with the two CSVs above. To skip motion
+generation, download [coordinated.csv](https://teko.tokyo/samples/wmx3-linear/coordinated.csv)
+and [linear.csv](https://teko.tokyo/samples/wmx3-linear/linear.csv). Replay only needs Python
+(tested on 3.12). Each run needs a fresh output name.
+
+```sh
+python -m pip install rerun-sdk==0.47.0 numpy
+python to_stage_rrd.py --input . --output xy-stage.rrd
+python -m rerun rrd verify xy-stage.rrd
+python -m rerun xy-stage.rrd
+```
+
+Use the elapsed timeline `since_axis0_start` to compare separate trials.
+The converter expects 1 ms samples from −10 to +410 ms around the first
+positive axis 0 command velocity, with a move from (0, 0) to (1000, 500).
+The blue table follows simulated feedback. The X carriage carries the Y
+table, so the child transform only needs Y. In Top view, compare the orange
+command against the gray reference around 120 ms. The signed deviation
+is (2Y − X) / √5 using command coordinates in the original position units.
+This sketch does not model load dynamics or hardware accuracy.
+
+For a numerical check, keep the RRD alongside the source CSVs. Install
+`python -m pip install "rerun-sdk[catalog]==0.47.0"` and run
+`python check_stage_rrd.py xy-stage.rrd`. The checker starts a temporary
+loopback server and checks each timestamp, transform, point and deviation.
+
+Optional web assets use the same geometry and CSVs. Install Pillow and
+FFmpeg with libx264. Set `JP_FONT` to a suitable font file if Noto Sans CJK
+Bold is unavailable at the default Linux path. Run `python stage_video.py --still`
+for the WebP poster and `python stage_video.py` for the silent MP4. The 9 s
+clip renders a sample every 2 ms at 30 fps with pauses at both ends.
+
 ## Sharp and rounded L-shaped corners
 
 Use the same two-axis Simulation setup with AdvancedMotion. The two modes
