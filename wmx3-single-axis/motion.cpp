@@ -162,7 +162,7 @@ struct Session {
     void start_corner(double origin, double follower_origin, double radius, double middle = 0,
                       bool signal = false, bool engine_signal = false,
                       bool append = false, int corner_trigger = 0, bool auto_idle = false, double path_speed = 4000,
-                      unsigned capacity = 0, bool timed_output = false) {
+                      unsigned capacity = 0, bool timed_output = false, bool scan = false) {
         AdvancedMotion advanced(&api);
         auto& path = *advanced.advMotion;
         check(path.CreatePathIntplLookaheadBuffer(channel, capacity ? capacity : (middle > 0 ? 3000 : 1000)), "Create path buffer");
@@ -179,11 +179,12 @@ struct Session {
         check(path.SetPathIntplLookaheadConfiguration(channel, &config), "Configure path");
         auto points = std::make_unique<AdvMotion::PathIntplLookaheadCommand>();
         const unsigned segments = middle > 0 ? 4 : (signal ? 1 : 2);
-        const unsigned first = (engine_signal || corner_trigger > 0) ? 1 : 0;
+        // Queue ON/OFF pairs for three inspection marks on the first line.
+        const unsigned first = scan ? 6 : (engine_signal || corner_trigger > 0) ? 1 : 0;
         const unsigned output_segment = corner_trigger == 120 ? 1 : 0;
         points->numPoints = segments + first;
         for (unsigned j = 0; j < first; ++j) {
-            auto& point = points->point[output_segment];
+            auto& point = points->point[output_segment + j];
             point.type = AdvMotion::PathIntplLookaheadSegmentType::SetOutputBit;
             auto& output = point.data.setOutputBit;
             output.type = timed_output ? AdvMotion::PathIntplOutputType::CompletedTime :
@@ -191,8 +192,13 @@ struct Session {
             output.triggerValue = timed_output ? 200 : (corner_trigger > 0 ? corner_trigger : 500);
             output.source = AdvMotion::PathIntplOutputSource::IOOutput;
             output.byteAddress = 0;
-            output.bitAddress = static_cast<unsigned char>(j);
-            output.value = 1;
+            output.bitAddress = 0;
+            output.value = j % 2 == 0;
+            if (scan) {
+                // ON at 100, 150, 200 ms or 200, 400, 600 units. OFF after 10 ms or 40 units.
+                output.triggerValue = timed_output ? 100 + 50 * (j / 2) + 10 * (j % 2)
+                                                   : 200 + 200 * (j / 2) + 40 * (j % 2);
+            }
         }
         for (unsigned i = 0; i < segments; ++i) {
             auto& point = points->point[i + (i >= output_segment ? first : 0)];
@@ -214,8 +220,9 @@ struct Session {
         const bool double_arm = mode == L"double-arm-ab" || mode == L"double-arm-ba";
         const bool edge_stop = mode == L"return-stop-before" || mode == L"return-stop-after";
         const bool retry_append = mode == L"append-retry-early" || mode == L"append-retry-late";
-        const bool timed_output = mode.rfind(L"time-output-", 0) == 0;
-        const bool compare_output = timed_output || mode.rfind(L"distance-output-", 0) == 0;
+        const bool scan = mode.rfind(L"scan-", 0) == 0;
+        const bool timed_output = mode.rfind(L"time-output-", 0) == 0 || mode.rfind(L"scan-time-", 0) == 0;
+        const bool compare_output = scan || timed_output || mode.rfind(L"distance-output-", 0) == 0;
         const bool trigger_change = double_arm || edge_stop || mode == L"armed-override" || mode == L"armed-stop";
         const bool event_repeat = mode == L"event-once" || mode == L"event-repeat";
         const bool buffer_test = retry_append || mode == L"append-capacity-low" || mode == L"append-capacity-high";
@@ -339,7 +346,7 @@ struct Session {
                          auto_idle, mode == L"path-output-preset" ||
                          (compare_output && mode.find(L"-slow") != std::wstring::npos) ? 2000 : 4000,
                          buffer_test ? (retry_append || mode == L"append-capacity-low" ? 600 : 3000) : 0,
-                         timed_output);
+                         timed_output, scan);
         } else if (two_axes) {
             const auto profile = Profile::SetupTrapezoidal(velocity, acceleration, acceleration);
             if (mode == L"paired" || mode == L"stop-paired-axis" || completion) {
@@ -904,6 +911,8 @@ int main(int argc, char** argv) {
             mode != L"double-arm-ab" && mode != L"double-arm-ba" &&
             mode != L"return-stop-before" && mode != L"return-stop-after" &&
             mode != L"append-retry-early" && mode != L"append-retry-late" &&
+            mode != L"scan-time-fast" && mode != L"scan-time-slow" &&
+            mode != L"scan-distance-fast" && mode != L"scan-distance-slow" &&
             mode != L"time-output-fast" && mode != L"time-output-slow" &&
             mode != L"distance-output-fast" && mode != L"distance-output-slow") {
             throw std::runtime_error("Unknown mode");

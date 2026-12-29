@@ -1,6 +1,7 @@
 #include "harness.hpp"
 
 #include <SimuApi.h>
+#pragma comment(lib, "SimuApi.lib")
 
 #include <cstdio>
 
@@ -232,6 +233,27 @@ static void add_coordination(Catalog& m) {
             s.must(on ? "SetInBit(1)" : "SetInBit(0)", [&] { return simu->SetInBit(0, 0, on); });
         }
     };
+    // A virtual part sensor requests an ordinary controlled stop on axis 0.
+    // Use the logged input transition as the reference. The injection call is asynchronous.
+    for (int velocity : {1000, 2000}) {
+        m["sensor-stop-" + std::to_string(velocity)] = {1, [velocity](S& s) {
+            const Part sensor(s);
+            IOEventInput in;
+            in.inputFunction = IOEventInput::IOBit;
+            in.input.ioBit = {0, 0, false, IOSourceType::Input};
+            CoreMotionEventOutput out;
+            out.outputFunction = CoreMotionEventOutput::StopSingleAxis;
+            out.output.stopSingleAxis.axis = 0;
+            add_event(s, 0, in, out, true);
+            s.must("StartPos", [&] { return s.start(0, 1500, trapezoid(velocity, 10000)); });
+            s.until_pos(500);
+            sensor.answer(s, true);
+            s.until_idle();
+            if (s.axis(0).posCmd >= 1500) throw std::runtime_error("No stop before target");
+            cycles(s, 160);  // Keep the stopped state visible while comparing the two speeds.
+        }, true};
+    }
+
     const auto part_arrived = [] {
         ApiBufferCondition c;
         c.bufferConditionType = ApiBufferConditionType::IOInput;

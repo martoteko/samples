@@ -115,6 +115,83 @@ while the interpolation profile sets the path speed.
 python to_linear_rrd.py . comparison.rrd
 ```
 
+### Replay the two moves on a 3D XY stage
+
+Run these commands in this folder with the two CSVs above. To skip motion
+generation, download [coordinated.csv](https://teko.tokyo/samples/wmx3-linear/coordinated.csv)
+and [linear.csv](https://teko.tokyo/samples/wmx3-linear/linear.csv). Replay only needs Python
+(tested on 3.12). Each run needs a fresh output name.
+
+```sh
+python -m pip install rerun-sdk==0.47.0 numpy
+python to_stage_rrd.py --input . --output xy-stage.rrd
+python -m rerun rrd verify xy-stage.rrd
+python -m rerun xy-stage.rrd
+```
+
+Use the elapsed timeline `since_axis0_start` to compare separate trials.
+The converter expects 1 ms samples from −10 to +410 ms around the first
+positive axis 0 command velocity, with a move from (0, 0) to (1000, 500).
+The blue table follows simulated feedback. The X carriage carries the Y
+table, so the child transform only needs Y. In Top view, compare the orange
+command against the gray reference around 120 ms. The signed deviation
+is (2Y − X) / √5 using command coordinates in the original position units.
+This sketch does not model load dynamics or hardware accuracy.
+
+For a numerical check, keep the RRD alongside the source CSVs. Install
+`python -m pip install "rerun-sdk[catalog]==0.47.0"` and run
+`python check_stage_rrd.py xy-stage.rrd`. The checker starts a temporary
+loopback server and checks each timestamp, transform, point and deviation.
+
+Optional web assets use the same geometry and CSVs. Install Pillow and
+FFmpeg with libx264. Set `JP_FONT` to a suitable font file if Noto Sans CJK
+Bold is unavailable at the default Linux path. Run `python stage_video.py --still`
+for the WebP poster and `python stage_video.py` for the silent MP4. The 9 s
+clip renders a sample every 2 ms at 30 fps with pauses at both ends.
+
+## Inspection signals on a moving XY stage
+
+Use Simulation only, with axes 0 and 1, AdvancedMotion and simulated output
+byte 0 reserved for this test. No camera is required. Each mode traverses
+the same rounded L path. Three ON/OFF pairs use bit 0 of byte 0 on the
+first line. The time modes switch ON at 100, 150 and 200 ms for 10 ms each.
+The distance modes switch ON at 200, 400 and 600 units for 40 units each.
+The resulting pulse widths can differ. Compare rising edges.
+
+To record the four inputs, build as above and run one case at a time in
+an empty output directory. The example below uses the Linux setup under
+[Without root](#without-root), from this folder with no previous CSVs.
+
+```bash
+sdk="$HOME/wmx3/opt/wmx3"
+for mode in scan-time-slow scan-distance-slow scan-time-fast scan-distance-fast; do
+    ./run-unprivileged.sh ./build/motion "$sdk" "$mode" "$mode.csv" || break
+done
+```
+
+Alternatively download the four CSVs from the [inspection article](https://teko.tokyo/en/wmx3/examples/inspection/).
+Run in this folder with those CSVs. Only Python is needed for replay.
+
+```bash
+python -m pip install rerun-sdk==0.47.0 numpy
+python to_scan_rrd.py --input . --output inspection.rrd
+python -m rerun rrd verify inspection.rrd
+python -m rerun inspection.rrd
+```
+
+In Rerun, compare the two speed tabs at 350 ms on `elapsed`. Zero is the
+last stationary cycle before the X command first becomes positive. The
+recording keeps 0 to 800 ms and the raw cycle counter for each separate
+run. The table follows simulated feedback. The orange dots show commanded
+positions when the bit rises. White rings are the intended marks. At 4000
+both rows of dots match. At 2000 the time mode triggers at 150, 250 and
+350. The distance mode still triggers at 200, 400 and 600. These are
+simulation results, with no measurement of camera latency or exposure.
+
+With the optional catalog dependencies installed as above, run
+`python check_scan_rrd.py inspection.rrd` to compare the transforms, signal
+samples and all 12 trigger positions against the CSVs beside the recording.
+
 ## Sharp and rounded L-shaped corners
 
 Use the same two-axis Simulation setup with AdvancedMotion. The two modes
@@ -277,3 +354,29 @@ Pass the actual file paths. The reader opens a temporary loopback server for eac
 It summarizes recorded scalar samples indexed by `cycle_counter` and pairs XY points only at matching cycles.
 XY positions are stored with single precision, so the last digits may differ from the CSV calculation.
 Use elapsed time to compare trials. Raw engine cycle numbers belong to individual trials.
+
+## Dispensing and conveyor replays
+
+Use Python 3.12 with `python -m pip install rerun-sdk==0.47.0 numpy`.
+In this folder, run the commands below with the two corresponding CSVs.
+For dispensing use `corner-stop.csv` and `corner-blend.csv` from the L-shaped
+corner example above. For the conveyor use `sensor-stop-1000.csv` and
+`sensor-stop-2000.csv` from the [virtual sensor experiment](../wmx3-motion-catalog/README.md#conveyor-stop-from-a-virtual-sensor).
+The second argument is the CSV directory. Choose a fresh output filename.
+
+```bash
+python to_machine_rrd.py dispenser . dispenser.rrd
+python -m rerun rrd verify dispenser.rrd
+python -m rerun dispenser.rrd
+python to_machine_rrd.py conveyor . conveyor.rrd
+python -m rerun rrd verify conveyor.rrd
+python -m rerun conveyor.rrd
+```
+
+The recorded timelines use `elapsed` to align independent runs. Use
+`cycle_counter` only to inspect the original cycles of a single trial.
+The converter expects continuous 1 ms data. Dispensing uses 0 to 600 ms
+from the first positive X velocity. Compare the commanded path and speed
+at 291 and 349 ms. The nozzle follows simulated feedback. The illustration
+does not simulate adhesive. Conveyor playback uses −70 to +240 ms from the
+input edge. The part and lamp illustrate feedback and the input signal.
