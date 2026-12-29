@@ -15,7 +15,8 @@ import numpy as np
 from sphere import CENTER, RADIUS, RAMP, tool
 from sphere_to_rrd import CYCLE
 
-TOLERANCE = 4  # [mm/s] 10 % of the speed.
+SPEED = 40  # [mm/s] The speed that busy_sphere.py asks for.
+TOLERANCE = 4  # [mm/s] 10 % of it.
 PIECE = 16  # Cycles in one piece of the colored line.
 STILL = 300  # Cycles without motion that separate two moves.
 
@@ -37,7 +38,7 @@ def show(path, run):
     skip = round(RAMP / CYCLE) + 200
     speed = run['speed'][skip:-skip]
     print(f"{Path(path).name}: gap {run['gap'].min():.3f} to {run['gap'].max():.3f} mm, speed {speed.min():.1f} to {speed.max():.1f} mm/s, "
-          f"off by more than 10 % for {np.mean(np.abs(speed - np.median(speed)) > TOLERANCE) * 100:.1f} % of the time")
+          f"{TOLERANCE} mm/s or more away from {SPEED} mm/s for {np.mean(np.abs(speed - SPEED) >= TOLERANCE) * 100:.1f} % of the time")
 
 
 def record(stream, runs, model):
@@ -53,7 +54,7 @@ def record(stream, runs, model):
         log_arm(stream, model, rows * CYCLE, run['angles'][rows], root)
         stream.log(f'{root}/sphere', rr.Ellipsoids3D(centers=[CENTER], half_sizes=[[RADIUS - 0.0005] * 3], colors=(225, 228, 232), fill_mode='solid'), static=True)
         stream.log(f'{root}/stand', rr.Boxes3D(centers=[[*CENTER[:2], (CENTER[2] - RADIUS) / 2]], sizes=[[0.05, 0.05, CENTER[2] - RADIUS + 0.01]], colors=(110, 115, 125), fill_mode='solid'), static=True)
-        off = np.clip(np.abs(run['speed'] - 40) / 15, 0, 1)[:, None]
+        off = np.clip(np.abs(run['speed'] - SPEED) / 15, 0, 1)[:, None]
         colors = ((1 - off) * [30, 120, 240] + off * [235, 60, 30]).astype(np.uint8)
         outward = run['tips'] + (run['tips'] - CENTER) / RADIUS * 0.001
         for i in rows:

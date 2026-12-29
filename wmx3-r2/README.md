@@ -187,7 +187,7 @@ From A to C takes 3.0 s with `seamless` and 3.9 s with `cancel` (three runs each
 This needs Eigen (`apt install libeigen3-dev`). Build, start `./launch.sh arm`, the node and the sensor, and start `record_cycles` in another terminal before each run:
 
 ```bash
-ros2 run wmx_r2_observe seamless_trajectory --ros-args -p lead_ms:=5
+ros2 run wmx_r2_observe seamless_trajectory --ros-args -p lead_ms:=5    # As in the article. Prefer 50 for other uses: see the next section.
 ros2 run wmx_r2_observe distance_sensor
 ros2 run wmx_r2_observe record_cycles plain.csv 4      # then: python3 arm/follow_sphere.py plain
 ros2 run wmx_r2_observe record_cycles correct.csv 4    # then: python3 arm/follow_sphere.py correct
@@ -208,7 +208,7 @@ ros2 run wmx_r2_observe distance_sensor --ros-args -p offset_mm:="[0.0, 0.0, 0.0
 ros2 run wmx_r2_observe record_cycles ahead.csv 4    # then: python3 arm/bumpy_sphere.py sensor
 ```
 
-Start the sensor again without `ahead_mm` for `below.csv`. `bumpy_sphere.py normal 15` runs at 15 mm/s, because the joints would need too much acceleration at 40 mm/s.
+Start the sensor again without `ahead_mm` for `below.csv`. The recording in the article was made with `lead_ms:=5` for both files. Use 5 only in Simulation and only to get the same waveforms, because the arm can stop abruptly. `bumpy_sphere.py normal 15` runs at 15 mm/s, because the joints would need too much acceleration at 40 mm/s.
 
 ```bash
 /opt/rerun-venv/bin/python arm/bumpy_to_rrd.py below.csv ahead.csv movensys-manipulator bumpy.rrd
@@ -220,6 +220,7 @@ python3 arm/bumpy_to_rrd.py 40 ahead.csv    # Prints the largest errors. 40 is t
 | not used (`plain`) | 50 | 1.50 mm |
 | at the tool | 5 / 50 | 0.29 / 0.82 mm |
 | 3 mm ahead | 5 or 50 | 0.048 mm |
+| 5 mm ahead | 5 or 50 | 0.12 mm |
 
 Three runs each. **Prefer `lead_ms` 50.** With 5, the buffer ran empty in 3 of 38 runs, and the arm stopped for 1 to 3 ms without decelerating.
 

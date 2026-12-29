@@ -36,6 +36,7 @@ def show(path, run):
     still = int((run['speed'][2:-2] < 1e-3).sum())  # Cycles on the way without any motion.
     print(f"{Path(path).name}: A to C in {(len(run['speed']) - 2) * CYCLE:.2f} s, still for {still} ms on the way, "
           f"up to {run['acceleration'].max():.1f} rad/s^2 and {run['jerk'].max():.0f} rad/s^3, "
+          f"{np.linalg.norm(run['tips'] - PLACES['B'], axis=1).min() * 1000:.1f} mm from B at the nearest, "
           f"ends {np.linalg.norm(run['tips'][-1] - PLACES['C']) * 1000:.3f} mm from C")
 
 
