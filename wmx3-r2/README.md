@@ -221,7 +221,7 @@ python3 arm/bumpy_to_rrd.py 40 ahead.csv    # Prints the largest errors. 40 is t
 | at the tool | 5 / 50 | 0.29 / 0.82 mm |
 | 3 mm ahead | 5 or 50 | 0.048 mm |
 
-Three runs each. **Prefer `lead_ms` 50.** With 5, the buffer ran empty in 3 of 43 runs, and the arm stopped for 1 to 3 ms without decelerating.
+Three runs each. **Prefer `lead_ms` 50.** With 5, the buffer ran empty in 3 of 38 runs, and the arm stopped for 1 to 3 ms without decelerating.
 
 ## Around a box with MoveIt 2
 

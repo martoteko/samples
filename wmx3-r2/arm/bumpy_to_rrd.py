@@ -58,11 +58,11 @@ NAMES = {'below': ('Sensor at the tool', (240, 120, 20)), 'ahead': ('Sensor 3 mm
 
 def mesh():
     """The bumpy sphere: vertices, triangles and normals."""
-    tilt, turn = np.meshgrid(np.linspace(0, np.pi, 181), np.linspace(0, 2 * np.pi, 361), indexing='ij')
+    tilt, turn = np.meshgrid(np.linspace(0, np.pi, 91), np.linspace(0, 2 * np.pi, 181), indexing='ij')
     out = np.stack([np.sin(tilt) * np.cos(turn), np.sin(tilt) * np.sin(turn), np.cos(tilt)], axis=-1).reshape(-1, 3)
     points = surface(out)
-    corner = (np.arange(180)[:, None] * 361 + np.arange(360)).ravel()
-    faces = np.concatenate([np.c_[corner, corner + 361, corner + 1], np.c_[corner + 1, corner + 361, corner + 362]])
+    corner = (np.arange(90)[:, None] * 181 + np.arange(180)).ravel()
+    faces = np.concatenate([np.c_[corner, corner + 181, corner + 1], np.c_[corner + 1, corner + 181, corner + 182]])
     return points, faces, gap(points)[1]
 
 
