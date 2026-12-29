@@ -176,7 +176,14 @@ CASES = {
     "sync-rewrite-slave-position": (["slavepos-default", "slavepos-match", "slavepos-released"], "difference"),
     "spline-short-step": (["splinestep-none", "splinestep-middle", "splinestep-near", "splinestep-gradual", "splinestep-even"], "path"),
     "output-fixed-time": (["pulse100-timed-1000", "pulse100-timed-4000", "pulse100-timed-near", "pulse100-window-1000", "pulse100-window-4000", "pulse100-window-near"], "output"),
+    # The experiments with a motor model have more columns: the plots show the feedback on top of the command.
+    "torque-mode-stop": (["trqstop-stoptrq", "trqstop-wrong", "trqstop-vel0", "trqstop-vel0-dec2500", "trqstop-vel0-coarse"], "torque"),
+    "pso-command-feedback": (["psolag-1000", "psolag-2000", "psolag-3000", "psolag-3000-fast"], "output"),
+    "closed-loop-offset": (["cloop-p005", "cloop-p02", "cloop-p005-i02", "cloop-p005-offset", "cloop-load-offset", "cloop-load-i02"], "torque"),
 }
+# Extra columns of a motor model: the plot, the entity and the column.
+MOTOR = (("command", "feedback", "axis0_feedback"), ("velocity", "actual_velocity", "axis0_actual_velocity"),
+         ("torque", "torque", "axis0_torque"), ("torque", "actual_torque", "axis0_actual_torque"))
 # Cases whose recording leaves out the move to the starting position.
 FROM_START = {"single-turn-half-turn", "ecam-single-turn", "homing-limit-on"}
 # Cases whose paths are all drawn at the same scale: (x range, y range) with the Y axis pointing down.
@@ -209,6 +216,9 @@ def record(case, source, output):
             if case in FROM_START:
                 start = next(i for i, row in enumerate(rows) if "read start" in row["event"])
                 rows = rows[start:]
+            motor = "axis0_torque" in rows[0]
+            if motor:  # Leave out the cycles in which the motor model is connected.
+                rows = rows[next(i for i, row in enumerate(rows) if row["event"]) - 10:]
             notes.append(f"- {mode}.csv, {rows[0]['cycle_ms']} ms per cycle, "
                          f"cycles {rows[0]['cycle']}–{rows[-1]['cycle']}, {len(rows)} rows")
             axes = sum(k.endswith("_command") for k in rows[0])
@@ -221,6 +231,10 @@ def record(case, source, output):
             for name in ("command", "velocity", "acceleration", "op_state", "detail_op_state"):
                 for i in range(axes):
                     stream.log(f"{mode}/{name}/axis{i}", rr.SeriesLines(colors=COLORS[i], names=f"axis{i}"), static=True)
+            if motor:
+                for plot, name, _ in MOTOR:
+                    stream.log(f"{mode}/{name}/axis0", rr.SeriesLines(
+                        colors=COLORS[0] if name == plot else COLORS[1], names=name.replace("_", " ")), static=True)
             if close_up is not None:
                 # The viewer averages dense series by default, which would hide a velocity that alternates every cycle.
                 for i in range(axes):
@@ -249,6 +263,9 @@ def record(case, source, output):
                     if extra == "acceleration":
                         stream.log(f"{mode}/acceleration/axis{i}", rr.Scalars((v - before[i]) / (ms / 1000)))
                     before[i] = v
+                if motor:
+                    for _, name, column in MOTOR:
+                        stream.log(f"{mode}/{name}/axis0", rr.Scalars(float(r[column])))
                 if extra == "difference":
                     stream.log(f"{mode}/difference", rr.Scalars(p[1] - p[0]))
                 if extra == "output":
@@ -259,7 +276,11 @@ def record(case, source, output):
                     stream.log(f"{mode}/events", rr.TextLog(r["event"]))
             if points:
                 stream.log(f"{mode}/path", rr.LineStrips2D([points]), static=True)
-            ts = lambda name, title: rrb.TimeSeriesView(origin=f"{mode}/{name}", name=title)
+            def ts(name, title):
+                names = [n for plot, n, _ in MOTOR if plot == name] if motor else []
+                if not names:
+                    return rrb.TimeSeriesView(origin=f"{mode}/{name}", name=title)
+                return rrb.TimeSeriesView(origin=f"/{mode}", name=title, contents=[f"/{mode}/{n}/**" for n in dict.fromkeys([name, *names])])
             if case == "single-turn-half-turn":
                 views = [
                     rrb.TimeSeriesView(origin=f"{mode}/command", name=f"{mode}: position",
@@ -291,6 +312,7 @@ def record(case, source, output):
             signals = [f"{name}/axis{i}" for name in ("command", "velocity", "acceleration", "op_state", "detail_op_state")
                        if name != "acceleration" or extra == "acceleration" for i in range(axes)]
             signals += [extra] if extra in ("input", "difference", "output") else []
+            signals += [f"{name}/axis0" for _, name, _ in MOTOR] if motor else []
             tables.append(rrb.DataframeView(origin=f"/{mode}", name=mode, query=rrb.archetypes.DataframeQuery(
                 timeline="cycle_counter", auto_scroll=True,
                 select=["cycle_counter", *(f"/{mode}/{signal}:Scalars:scalars" for signal in signals), f"/{mode}/events:TextLog:text"])))

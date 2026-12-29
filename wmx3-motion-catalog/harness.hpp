@@ -66,7 +66,7 @@ struct Session {
     void open(const std::filesystem::path& sdk);
     void reset();       // Restore every setting and return all axes to 0.
     void record(const std::function<void(Session&)>& experiment, bool log_input);
-    void write(const std::filesystem::path& output, int axes, bool log_input) const;
+    void write(const std::filesystem::path& output, int axes, bool log_input, bool motor) const;
 
     CoreMotionStatus status() {
         CoreMotionStatus s;
@@ -139,6 +139,7 @@ struct Experiment {
     bool log_input = false;
     // Validate external inputs before the session can start communication.
     std::function<void(const std::filesystem::path&)> prepare = {};
+    bool motor = false;  // Also write the velocity and torque feedback of a motor model.
 };
 using Catalog = std::map<std::string, Experiment>;
 

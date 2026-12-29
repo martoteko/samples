@@ -107,6 +107,7 @@ Some modes react to the motion from the application, so their exact cycles depen
 - `paths_more.cpp`: arcs through a point, groups of PVT axes, a speed for each path segment, the center of a rotary table, and resuming a path after Stop
 - `coordination.cpp`: starting several axes in a row with and without `apiWaitUntilMotionStart`, remaining-time events on an idle axis, events that share an output, a time limit for an input wait in the API buffer, and homing a master that a slave follows. The input and the home switch are simulated from the application, about a cycle late. `startrow-app-nowait` has no Rerun case.
 - `mid_motion.cpp`: reversing a jog, replacing or joining a linear interpolation while axes move, rewriting the coordinate of a slave, a short step in a spline, and an output with a fixed length.
+- `motor_model.cpp`: a motor model on simulated axis 0 for stopping in torque mode, outputs compared with the feedback, and a closed loop. It needs `motor_model/simu_network.def`.
 - `to_rrd.py`: Rerun conversion.
 - `to_spline_move_rrd.py`: comparison and Rerun conversion for `splinemove-*`.
 
@@ -278,6 +279,25 @@ The CSV holds command and feedback positions, command velocity and both operatio
 | `sync-rewrite-slave-position` | `slavepos-default`, `slavepos-match`, `slavepos-released` | Why does the slave coordinate become 100 when you set it to 0 while synchronized? |
 | `spline-short-step` | `splinestep-none`, `splinestep-middle`, `splinestep-near`, `splinestep-gradual`, `splinestep-even` | Why does a spline bulge on the straight part before a small step? |
 | `output-fixed-time` | `pulse100-timed-1000`, `pulse100-timed-4000`, `pulse100-timed-near`, `pulse100-window-1000`, `pulse100-window-4000`, `pulse100-window-near` | How do you turn on an output for exactly 100 ms after passing a position? |
+| `torque-mode-stop` | `trqstop-stoptrq`, `trqstop-wrong`, `trqstop-vel0`, `trqstop-vel0-dec2500`, `trqstop-vel0-coarse` | Does StopTrq stop an axis in torque mode? |
+| `pso-command-feedback` | `psolag-1000`, `psolag-2000`, `psolag-3000`, `psolag-3000-fast` | Should a position synchronized output compare the command or the feedback? |
+| `closed-loop-offset` | `cloop-p005`, `cloop-p02`, `cloop-p005-i02`, `cloop-p005-offset`, `cloop-load-offset`, `cloop-load-i02` | Why does a closed loop with only a proportional gain not reach its setpoint? |
+
+### Experiments with a motor model
+
+The last three rows need a motor. `motor_model.cpp` calculates a simple motor and drive in every cycle and returns its position,
+velocity and torque as the feedback of axis 0. The Simulation platform exchanges them through I/O bytes 200-211 when it is
+set up with `motor_model/simu_network.def`. Replace the file while the engine is stopped, and put the original back afterwards:
+
+```bash
+sudo cp -n /opt/wmx3/platform/simu/simu_network.def /opt/wmx3/platform/simu/simu_network.def.bak
+sudo cp motor_model/simu_network.def /opt/wmx3/platform/simu/
+sudo ./build/motion /opt/wmx3 logs trqstop-stoptrq
+sudo cp /opt/wmx3/platform/simu/simu_network.def.bak /opt/wmx3/platform/simu/simu_network.def
+```
+
+A trial fails if the model falls two or more cycles behind. Run the mode again in that case. On a virtual machine that has just
+started, wait about a minute first.
 
 The Signals tab compares trials on elapsed time. Open a trial's tab for a table indexed by its own engine cycle counter.
 Measurements lists each input file, cycle period, cycle range and row count.
