@@ -1,0 +1,20 @@
+[General]
+PrintLog=0
+
+[Master 0]
+CommCycle=1000
+UserDef = 1
+
+[Axis 0]
+Index = 0
+PosFb = 0;200;4
+VelFb = 0;204;4
+TrqFb = 0;208;4
+PosCmd = 1;200;4
+VelCmd = 1;204;4
+TrqCmd = 1;208;2
+SrvOnCmd = 1;210;0
+[Axis 1]
+Index = 1
+[Axis 2]
+Index = 2

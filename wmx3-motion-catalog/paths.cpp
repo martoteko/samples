@@ -9,6 +9,14 @@ constexpr double pi = 3.14159265358979323846;
 
 const Points corner_points = {{0, 0}, {300, 0}, {300, 300}, {600, 300}, {600, 0}};
 
+// An arch of ten segments. Only its middle point (index 5) is raised.
+Points arch_points(double raise) {
+    Points p = {{0, 0}, {100, 10}, {200, 35}, {300, 65}, {400, 90}, {500, 100},
+                {600, 90}, {700, 65}, {800, 35}, {900, 10}, {1000, 0}};
+    p[5][1] += raise;
+    return p;
+}
+
 Points circle_points(int segments) {
     Points p;
     for (int i = 0; i <= segments; ++i) {
@@ -52,6 +60,42 @@ auto total_time_spline(Points source, double milliseconds, bool basis = false) {
         if (basis) s.must("StartCBSplinePos", [&] { return s.advanced.advMotion->StartCBSplinePos(0, &c, n, p.data()); });
         else s.must("StartCSplinePos", [&] { return s.advanced.advMotion->StartCSplinePos(0, &c, n, p.data()); });
         s.until("idle", [](const auto& x) { return x.axesStatus[0].opState != OperationState::Idle; });
+        s.until_idle();
+    };
+}
+
+// The same arch with every point 200 ms apart.
+auto point_time_arch(double raise, bool basis = false) {
+    return [=](S& s) {
+        spline_buffer(s);
+        auto p = spline_points(arch_points(raise));
+        auto c = spline_command<AdvMotion::PointTimeSplineCommand>();
+        std::vector<double> at;
+        for (std::size_t i = 0; i < p.size(); ++i) at.push_back(200.0 * i);
+        const auto n = static_cast<unsigned>(p.size());
+        if (basis) s.must("StartCBSplinePos", [&] { return s.advanced.advMotion->StartCBSplinePos(0, &c, n, p.data(), at.data()); });
+        else s.must("StartCSplinePos", [&] { return s.advanced.advMotion->StartCSplinePos(0, &c, n, p.data(), at.data()); });
+        std::this_thread::sleep_for(50ms);
+        s.until_idle();
+    };
+}
+
+// The same arch as fast as the axis limits allow.
+auto limited_arch(double raise) {
+    return [=](S& s) {
+        spline_buffer(s);
+        auto p = spline_points(arch_points(raise));
+        auto c = spline_command<AdvMotion::VelAccLimitedSplineCommand>();
+        for (int i : {0, 1}) {
+            c.velLimit[i] = 1000;
+            c.accLimit[i] = 10000;
+        }
+        c.compositeVel = 1000;
+        c.compositeAcc = 10000;
+        c.sampleMultiplier = 50;
+        const auto n = static_cast<unsigned>(p.size());
+        s.must("StartCSplinePos", [&] { return s.advanced.advMotion->StartCSplinePos(0, &c, n, p.data()); });
+        std::this_thread::sleep_for(50ms);
         s.until_idle();
     };
 }
@@ -120,6 +164,15 @@ static void add_paths(Catalog& m) {
     m["spline-vel-limit-300"] = {2, vel_limit(300)};
     for (int n : {4, 8, 32}) m["spline-circle-" + std::to_string(n)] = {2, total_time_spline(circle_points(n), 1500)};
     m["spline-basis"] = {2, total_time_spline(corner_points, 1500, true)};
+
+    // --- One point of a spline moved by 20 or 40 ---
+    for (int raise : {0, 20, 40}) {
+        const auto suffix = "-" + std::to_string(raise);
+        m["splinemove-pointtime" + suffix] = {2, point_time_arch(raise)};
+        m["splinemove-basis" + suffix] = {2, point_time_arch(raise, true)};
+        m["splinemove-totaltime" + suffix] = {2, total_time_spline(arch_points(raise), 2000)};
+        m["splinemove-limited" + suffix] = {2, limited_arch(raise)};
+    }
 
     // --- Helix: two turns of radius 100 while Z moves 500 ---
     const auto helix = [](Motion::HelicalIntplProfileType::T type) {

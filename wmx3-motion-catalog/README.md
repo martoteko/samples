@@ -55,6 +55,18 @@ of the CSV's `output` column.
 python to_rrd.py pso-pulse-width logs pso-pulse-width.rrd
 ```
 
+## Moving one point of a spline
+
+The `splinemove-*` modes run an arch of 11 points before (`-0`) and after its middle point is raised by 20 or 40.
+`pointtime`, `totaltime` and `limited` use a C-spline with different timing methods, and `basis` uses a B-spline.
+`to_spline_move_rrd.py` compares each run with its `-0` run. It prints the largest distance from the old path and
+the largest distance at the same time for each segment, and writes the recording for a raise of 20.
+
+```bash
+./build/motion /opt/wmx3 logs splinemove-{pointtime,totaltime,limited,basis}-{0,20,40}
+/opt/rerun-venv/bin/python to_spline_move_rrd.py logs spline-move-point.rrd
+```
+
 ## Linux
 
 The same source also builds on x86_64 Linux. Install WMX3 and the Rerun environment with [`setup-linux.sh`](../wmx3-single-axis/setup-linux.sh) of the single-axis sample, then run:
@@ -88,7 +100,16 @@ Some modes react to the motion from the application, so their exact cycles depen
 - `slowdown.cpp`: motion slowdown factor. In the stop modes, `waitN` is the number of cycles between the position advancing to 500 and the call. `slowfactor-stop-4-wait0`, `-wait2`, `-wait3`, the `slowfactor-quickstop-*` modes and `slowfactor-zero`, which checks that 0 is rejected, have no Rerun case. The call can reach the engine a cycle late, so check the cycle in the CSV.
 - `followups.cpp`: jerk ratio and sine profiles, VT and AT commands, time triggers under a slowdown factor, and a stop bit in user memory. `stopbit-event-2`, `-3` and `stopbit-app-2`, `-3` repeat the first run and have no Rerun case. The bit is set through a second `CreateDevice` connection in the same program.
 - `waits_triggers.cpp`: `Wait` during homing and during a move that something ends partway, triggers whose reference axis changes its target, and `Sleep` in the API buffer under a slowdown factor. `trigtarget-time-1000`, `movewait-late-off`, `movewait-late-limit` and `movewait-refused` have no Rerun case. The `movewait-late-*` modes call `Wait` 100 ms after the axis has stopped.
+- `practical.cpp`: acceleration shapes set by time, close path corners, a pause around a planned velocity change, long PVT data, homing past the switch, gantry homing, the lookahead sample distance, a single-turn E-CAM slave and two-stage limits. Home, limit and input switches are simulated from the application, about a cycle late. `acctime-scurve-200`, `twocorner-100-100`, `planpause-after`, `pvtlong-buffer4096`, which checks an error, and `sampledist-1` have no Rerun case.
+- `setup_follow.cpp`: changing the target of a recorded move, waiting for two axes when one is stopped, a line followed by an arc, homing with a Z pulse, home shift and home position, HomeDone after servo off, arcs by radius, full circles, switching from velocity to position mode and timed jogs. The home switch and the Z pulse are simulated from the application, about a cycle late. `wait2-stop`, `wait2-alarm`, `fullcircle-through` and `jogtime-trapezoid`, which check return values, have no Rerun case.
+- `speed_profiles.cpp`: zero and negative velocity overrides, equal-time moves, constant deceleration to a target, braking distance by profile type, and unequal acceleration and deceleration.
+- `homing_more.cpp`: homing on a limit switch, two-stage homing, two axes homed together, compensation across a homing, and a 2D pitch error grid.
+- `paths_more.cpp`: arcs through a point, groups of PVT axes, a speed for each path segment, the center of a rotary table, and resuming a path after Stop
+- `coordination.cpp`: starting several axes in a row with and without `apiWaitUntilMotionStart`, remaining-time events on an idle axis, events that share an output, a time limit for an input wait in the API buffer, and homing a master that a slave follows. The input and the home switch are simulated from the application, about a cycle late. `startrow-app-nowait` has no Rerun case.
+- `mid_motion.cpp`: reversing a jog, replacing or joining a linear interpolation while axes move, rewriting the coordinate of a slave, a short step in a spline, and an output with a fixed length.
+- `motor_model.cpp`: a motor model on simulated axis 0 for stopping in torque mode, outputs compared with the feedback, and a closed loop. It needs `motor_model/simu_network.def`.
 - `to_rrd.py`: Rerun conversion.
+- `to_spline_move_rrd.py`: comparison and Rerun conversion for `splinemove-*`.
 
 Before each mode, the harness clears events, buffers and synchronization, restores the axis and system parameters read at startup, turns the servos on and returns axes 0 to 2 to position 0. At exit it also restores the first output byte and the home status, and turns the servos off.
 
@@ -213,6 +234,70 @@ The CSV holds command and feedback positions, command velocity and both operatio
 | `wait-move-error` | `movewait-servooff`, `movewait-alarm`, `movewait-limit` | Which interrupted moves make Wait return an error? |
 | `trigger-target-change` | `trigtarget-dist-1000`, `trigtarget-dist-1500`, `trigtarget-dist-600`, `trigtarget-time-1500`, `trigtarget-time-600` | Does a reserved trigger follow when its reference axis changes its target? |
 | `slowdown-buffer-sleep` | `slowsleep-1`, `slowsleep-2` | Does a slowdown factor stretch Sleep in the API buffer? |
+| `acceleration-time-shape` | `acctime-trapezoid`, `acctime-parabolic`, `acctime-sine`, `acctime-scurve` | With the same acceleration time, how does the peak acceleration depend on the profile? |
+| `two-close-corners` | `twocorner-30-30`, `twocorner-50-50`, `twocorner-80-80`, `twocorner-20-80` | What happens when the smoothing radii of two close corners do not fit between them? |
+| `pause-planned-velocity` | `planpause-plain`, `planpause-before`, `planpause-across`, `planpause-restore` | Does a planned velocity change survive a pause just before its position? |
+| `long-pvt-points` | `pvtlong-additional`, `pvtlong-split` | How do you run more PVT points than one command holds without stopping? |
+| `homing-limit-on` | `homelimit-from-0`, `homelimit-from-350`, `homelimit-from-450`, `homelimit-from-450-max100` | Can homing find the home switch when it starts past the switch or on the limit switch? |
+| `gantry-home-switches` | `gantry-same`, `gantry-each`, `gantry-master-only`, `gantry-retain` | What happens in gantry homing when the two home switches turn on at different positions? |
+| `lookahead-sample-distance` | `sampledist-0`, `sampledist-100`, `sampledist-20`, `sampledist-5` | Why does a lookahead path not reach the acceleration you set? |
+| `ecam-single-turn` | `camturn-linear`, `camturn-single`, `camturn-single-middle` | Which way does a single-turn E-CAM slave turn between two table points? |
+| `near-external-limit` | `twolimit-v800`, `twolimit-v1500`, `twolimit-v1500-near`, `twolimit-v1500-external` | How far does an axis go with a near limit switch and an external limit switch? |
+| `recorded-target` | `dynbuf-startpos`, `dynbuf-none`, `dynbuf-before`, `dynbuf-after` | Can the target of a move already recorded in the API buffer be changed? |
+| `two-axis-wait-error` | `wait2-done`, `wait2-servooff`, `wait2-servooff-axis1`, `wait2-servooff-axis1-first` | When does Wait for two axes return if one of them loses its servo? |
+| `line-to-arc` | `linearc-wait`, `linearc-buffer`, `linearc-path`, `linearc-path-v500` | How do you run a line into an arc without stopping at the joint? |
+| `homing-z-pulse` | `homez-hs-200`, `homez-hs-206`, `homez-z-200`, `homez-z-206`, `homez-z-228`, `homez-z-232` | Does a Z pulse remove the variation of the home switch? |
+| `home-shift-position` | `homeshift-none`, `homeshift-shift50`, `homeshift-position50`, `homeshift-both` | What is the difference between homeShiftDistance and homePosition? |
+| `servo-off-home-done` | `homekeep-keep`, `homekeep-clear` | Does an axis have to be homed again after its servo was off? |
+| `arc-radius-sign` | `arcradius-cw`, `arcradius-ccw`, `arcradius-cw-minus`, `arcradius-ccw-minus` | Which of the possible arcs does a radius and an end point select? |
+| `full-circle` | `fullcircle-center-end`, `fullcircle-center-near`, `fullcircle-center-over`, `fullcircle-length` | Does an arc whose end is its start make a full circle? |
+| `velocity-to-position` | `veltopos-stop`, `veltopos-direct`, `veltopos-near` | How do you go from velocity mode to a position without stopping? |
+| `jog-run-time` | `jogtime-300`, `jogtime-300-acc200`, `jogtime-50`, `jogtime-stop` | Does the run time of a jog include acceleration and deceleration? |
+| `override-velocity-zero` | `ovzero-pos-zero`, `ovzero-pos-negative`, `ovzero-jog-zero`, `ovzero-jog-negative`, `ovzero-vel-zero`, `ovzero-vel-negative` | Does OverrideVel with zero or a negative velocity stop or reverse the axis? |
+| `same-duration-moves` | `equaltime-trapezoidal-50`, `equaltime-trapezoidal-800`, `equaltime-parabolic-50`, `equaltime-parabolic-200`, `equaltime-parabolic-800`, `equaltime-parabolic-800-jerk1` | How do you make moves of different lengths always take the same time? |
+| `constant-deceleration` | `constdec-trapezoidal-800`, `constdec-v0-800`, `constdec-v400-800`, `constdec-v600-800`, `constdec-trapezoidal-1800`, `constdec-v0-1800` | How do you stop as gently as possible, using all of the remaining distance? |
+| `profile-braking-distance` | `brake-stop-trapezoidal`, `brake-stop-scurve`, `brake-stop-jerklimited`, `brake-near-trapezoidal`, `brake-near-scurve`, `brake-near-jerklimited` | Does an S-curve or jerk-limited profile stop in the same distance as a trapezoidal one? |
+| `softer-deceleration-time` | `asym-equal-50`, `asym-softdec-50`, `asym-balanced-50`, `asym-equal-400`, `asym-softdec-400`, `asym-balanced-400` | Can you soften only the final deceleration without making the move longer? |
+| `homing-limit-switch-only` | `lshome-basic`, `lshome-none`, `lshome-shift`, `lshome-from-on`, `lshome-near-dec`, `lshome-near-none` | How do you home an axis with only a limit switch and no home switch? |
+| `homing-two-stage-speed` | `hshs-hs-100`, `hshs-hs-1000`, `hshs-hshs-50`, `hshs-hshs-200` | Does faster homing shift the origin? |
+| `homing-two-axes-failure` | `twohome-both`, `twohome-early`, `twohome-late` | If you home two axes together and one fails, what happens to the other? |
+| `homing-disables-compensation` | `comphome-pitch`, `comphome-pitch-again`, `comphome-backlash`, `comphome-grid` | Does pitch error compensation stay on when you home again? |
+| `pitch-error-2d-outside-grid` | `grid2d-drop0`, `grid2d-drop100` | What compensation do you get outside the grid of a 2D pitch error table? |
+| `arc-through-point` | `arcthru-true`, `arcthru-off90`, `arcthru-off45`, `arcthru-off5`, `arcthru-swapped` | Where should the through point of an arc be to keep its shape? |
+| `pvt-group-stop` | `pvtgroup-separate`, `pvtgroup-group`, `pvtgroup-off-separate`, `pvtgroup-off-group`, `pvtgroup-stop-separate`, `pvtgroup-stop-group` | If one of two axes running PVT stops, does the other stop too? |
+| `path-segment-speed` | `pathseg-end0`, `pathseg-end300`, `pathseg-end1000`, `pathseg-const` | When part of a path is slower, does the axis slow down before it or inside it? |
+| `rotation-center-range` | `rotcenter-off`, `rotcenter-corner`, `rotcenter-middle`, `rotcenter-start`, `rotcenter-far` | Do the XY axes leave the path when it is interpolated with a rotary table? |
+| `path-stop-resume` | `pathresume-continue`, `pathresume-back`, `pathresume-point`, `pathresume-returned`, `pathresume-moved` | After stopping partway along a path, can you resume the rest of it? |
+| `start-one-cycle-apart` | `startrow-buffer`, `startrow-buffer-nowait`, `startrow-array`, `startrow-app`, `startrow-override`, `startrow-override-nowait` | Why do three axes start one cycle apart when StartPos is called for each? |
+| `remaining-time-event-idle` | `remevent-default`, `remevent-noidle`, `remevent-moving`, `remevent-once`, `remevent-once-noidle` | Does an event set for 100 ms before the end of a move also fire on an idle axis? |
+| `output-window-overlap` | `samebit-windows`, `samebit-merged`, `samebit-on-last`, `samebit-off-last` | If one output is on in two position windows, does it drop where they overlap? |
+| `buffer-wait-timeout` | `waitlimit-none`, `waitlimit-arrives`, `waitlimit-late`, `waitlimit-again`, `waitlimit-again-kept` | How do you add a timeout to an input wait in the API buffer? |
+| `homing-synced-master` | `synchome-home`, `synchome-home-keep`, `synchome-setpos` | What happens to the slave coordinate when you home the master while synchronized? |
+| `jog-reverse-direct` | `revjog-direct`, `revjog-stop`, `revjog-dec2500`, `revjog-stop-dec2500`, `revjog-acc2500`, `revjog-velocity` | Do you have to stop a jog before reversing it? |
+| `linear-override-two-axes` | `linsub-fastblending`, `linsub-smoothing`, `linsub-blending`, `linsub-all` | If you give two of three interpolated axes a new target, what happens to the third? |
+| `linear-join-moving-axis` | `linjoin-pos`, `linjoin-jog`, `linjoin-stop`, `linjoin-linear` | Can an axis that is moving with StartPos join a linear interpolation? |
+| `sync-rewrite-slave-position` | `slavepos-default`, `slavepos-match`, `slavepos-released` | Why does the slave coordinate become 100 when you set it to 0 while synchronized? |
+| `spline-short-step` | `splinestep-none`, `splinestep-middle`, `splinestep-near`, `splinestep-gradual`, `splinestep-even` | Why does a spline bulge on the straight part before a small step? |
+| `output-fixed-time` | `pulse100-timed-1000`, `pulse100-timed-4000`, `pulse100-timed-near`, `pulse100-window-1000`, `pulse100-window-4000`, `pulse100-window-near` | How do you turn on an output for exactly 100 ms after passing a position? |
+| `torque-mode-stop` | `trqstop-stoptrq`, `trqstop-wrong`, `trqstop-vel0`, `trqstop-vel0-dec2500`, `trqstop-vel0-coarse` | Does StopTrq stop an axis in torque mode? |
+| `pso-command-feedback` | `psolag-1000`, `psolag-2000`, `psolag-3000`, `psolag-3000-fast` | Should a position synchronized output compare the command or the feedback? |
+| `closed-loop-offset` | `cloop-p005`, `cloop-p02`, `cloop-p005-i02`, `cloop-p005-offset`, `cloop-load-offset`, `cloop-load-i02` | Why does a closed loop with only a proportional gain not reach its setpoint? |
+
+### Experiments with a motor model
+
+The last three rows need a motor. `motor_model.cpp` calculates a simple motor and drive in every cycle and returns its position,
+velocity and torque as the feedback of axis 0. The Simulation platform exchanges them through I/O bytes 200-211 when it is
+set up with `motor_model/simu_network.def`. Replace the file while the engine is stopped, and put the original back afterwards:
+
+```bash
+sudo cp -n /opt/wmx3/platform/simu/simu_network.def /opt/wmx3/platform/simu/simu_network.def.bak
+sudo cp motor_model/simu_network.def /opt/wmx3/platform/simu/
+sudo ./build/motion /opt/wmx3 logs trqstop-stoptrq
+sudo cp /opt/wmx3/platform/simu/simu_network.def.bak /opt/wmx3/platform/simu/simu_network.def
+```
+
+A trial fails if the model falls two or more cycles behind. Run the mode again in that case. On a virtual machine that has just
+started, wait about a minute first.
 
 The Signals tab compares trials on elapsed time. Open a trial's tab for a table indexed by its own engine cycle counter.
 Measurements lists each input file, cycle period, cycle range and row count.

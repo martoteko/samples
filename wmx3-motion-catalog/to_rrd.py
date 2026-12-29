@@ -131,7 +131,66 @@ CASES = {
     "wait-move-error": (["movewait-servooff", "movewait-alarm", "movewait-limit"], None),
     "trigger-target-change": (["trigtarget-dist-1000", "trigtarget-dist-1500", "trigtarget-dist-600", "trigtarget-time-1500", "trigtarget-time-600"], None),
     "slowdown-buffer-sleep": (["slowsleep-1", "slowsleep-2"], None),
+    "acceleration-time-shape": (["acctime-trapezoid", "acctime-parabolic", "acctime-sine", "acctime-scurve"], "acceleration"),
+    "two-close-corners": (["twocorner-30-30", "twocorner-50-50", "twocorner-80-80", "twocorner-20-80"], "path"),
+    "pause-planned-velocity": (["planpause-plain", "planpause-before", "planpause-across", "planpause-restore"], None),
+    "long-pvt-points": (["pvtlong-additional", "pvtlong-split"], "cycles 718"),
+    "homing-limit-on": (["homelimit-from-0", "homelimit-from-350", "homelimit-from-450", "homelimit-from-450-max100"], None),
+    "gantry-home-switches": (["gantry-same", "gantry-each", "gantry-master-only", "gantry-retain"], "difference"),
+    "lookahead-sample-distance": (["sampledist-0", "sampledist-100", "sampledist-20", "sampledist-5"], "acceleration"),
+    "ecam-single-turn": (["camturn-linear", "camturn-single", "camturn-single-middle"], None),
+    "near-external-limit": (["twolimit-v800", "twolimit-v1500", "twolimit-v1500-near", "twolimit-v1500-external"], "acceleration"),
+    "recorded-target": (["dynbuf-startpos", "dynbuf-none", "dynbuf-before", "dynbuf-after"], None),
+    "two-axis-wait-error": (["wait2-done", "wait2-servooff", "wait2-servooff-axis1", "wait2-servooff-axis1-first"], None),
+    "line-to-arc": (["linearc-wait", "linearc-buffer", "linearc-path", "linearc-path-v500"], "path"),
+    "homing-z-pulse": (["homez-hs-200", "homez-hs-206", "homez-z-200", "homez-z-206", "homez-z-228", "homez-z-232"], None),
+    "home-shift-position": (["homeshift-none", "homeshift-shift50", "homeshift-position50", "homeshift-both"], None),
+    "servo-off-home-done": (["homekeep-keep", "homekeep-clear"], None),
+    "arc-radius-sign": (["arcradius-cw", "arcradius-ccw", "arcradius-cw-minus", "arcradius-ccw-minus"], "path"),
+    "full-circle": (["fullcircle-center-end", "fullcircle-center-near", "fullcircle-center-over", "fullcircle-length"], "path"),
+    "velocity-to-position": (["veltopos-stop", "veltopos-direct", "veltopos-near"], "acceleration"),
+    "jog-run-time": (["jogtime-300", "jogtime-300-acc200", "jogtime-50", "jogtime-stop"], None),
+    "override-velocity-zero": (["ovzero-pos-zero", "ovzero-pos-negative", "ovzero-jog-zero", "ovzero-jog-negative", "ovzero-vel-zero", "ovzero-vel-negative"], None),
+    "same-duration-moves": (["equaltime-trapezoidal-50", "equaltime-trapezoidal-800", "equaltime-parabolic-50", "equaltime-parabolic-200", "equaltime-parabolic-800", "equaltime-parabolic-800-jerk1"], "acceleration"),
+    "constant-deceleration": (["constdec-trapezoidal-800", "constdec-v0-800", "constdec-v400-800", "constdec-v600-800", "constdec-trapezoidal-1800", "constdec-v0-1800"], "acceleration"),
+    "profile-braking-distance": (["brake-stop-trapezoidal", "brake-stop-scurve", "brake-stop-jerklimited", "brake-near-trapezoidal", "brake-near-scurve", "brake-near-jerklimited"], "acceleration"),
+    "softer-deceleration-time": (["asym-equal-50", "asym-softdec-50", "asym-balanced-50", "asym-equal-400", "asym-softdec-400", "asym-balanced-400"], "acceleration"),
+    "homing-limit-switch-only": (["lshome-basic", "lshome-none", "lshome-shift", "lshome-from-on", "lshome-near-dec", "lshome-near-none"], None),
+    "homing-two-stage-speed": (["hshs-hs-100", "hshs-hs-1000", "hshs-hshs-50", "hshs-hshs-200"], None),
+    "homing-two-axes-failure": (["twohome-both", "twohome-early", "twohome-late"], None),
+    "homing-disables-compensation": (["comphome-pitch", "comphome-pitch-again", "comphome-backlash", "comphome-grid"], None),
+    "pitch-error-2d-outside-grid": (["grid2d-drop0", "grid2d-drop100"], "path"),
+    "arc-through-point": (["arcthru-true", "arcthru-off90", "arcthru-off45", "arcthru-off5", "arcthru-swapped"], "path"),
+    "pvt-group-stop": (["pvtgroup-separate", "pvtgroup-group", "pvtgroup-off-separate", "pvtgroup-off-group", "pvtgroup-stop-separate", "pvtgroup-stop-group"], "path"),
+    "path-segment-speed": (["pathseg-end0", "pathseg-end300", "pathseg-end1000", "pathseg-const"], None),
+    "rotation-center-range": (["rotcenter-off", "rotcenter-corner", "rotcenter-middle", "rotcenter-start", "rotcenter-far"], "path"),
+    "path-stop-resume": (["pathresume-continue", "pathresume-back", "pathresume-point", "pathresume-returned", "pathresume-moved"], "path"),
+    "start-one-cycle-apart": (["startrow-buffer", "startrow-buffer-nowait", "startrow-array", "startrow-app", "startrow-override", "startrow-override-nowait"], None),
+    "remaining-time-event-idle": (["remevent-default", "remevent-noidle", "remevent-moving", "remevent-once", "remevent-once-noidle"], "output"),
+    "output-window-overlap": (["samebit-windows", "samebit-merged", "samebit-on-last", "samebit-off-last"], "output"),
+    "buffer-wait-timeout": (["waitlimit-none", "waitlimit-arrives", "waitlimit-late", "waitlimit-again", "waitlimit-again-kept"], "output"),
+    "homing-synced-master": (["synchome-home", "synchome-home-keep", "synchome-setpos"], "difference"),
+    "jog-reverse-direct": (["revjog-direct", "revjog-stop", "revjog-dec2500", "revjog-stop-dec2500", "revjog-acc2500", "revjog-velocity"], None),
+    "linear-override-two-axes": (["linsub-fastblending", "linsub-smoothing", "linsub-blending", "linsub-all"], None),
+    "linear-join-moving-axis": (["linjoin-pos", "linjoin-jog", "linjoin-stop", "linjoin-linear"], "path"),
+    "sync-rewrite-slave-position": (["slavepos-default", "slavepos-match", "slavepos-released"], "difference"),
+    "spline-short-step": (["splinestep-none", "splinestep-middle", "splinestep-near", "splinestep-gradual", "splinestep-even"], "path"),
+    "output-fixed-time": (["pulse100-timed-1000", "pulse100-timed-4000", "pulse100-timed-near", "pulse100-window-1000", "pulse100-window-4000", "pulse100-window-near"], "output"),
+    # The experiments with a motor model have more columns: the plots show the feedback on top of the command.
+    "torque-mode-stop": (["trqstop-stoptrq", "trqstop-wrong", "trqstop-vel0", "trqstop-vel0-dec2500", "trqstop-vel0-coarse"], "torque"),
+    "pso-command-feedback": (["psolag-1000", "psolag-2000", "psolag-3000", "psolag-3000-fast"], "output"),
+    "closed-loop-offset": (["cloop-p005", "cloop-p02", "cloop-p005-i02", "cloop-p005-offset", "cloop-load-offset", "cloop-load-i02"], "torque"),
 }
+# Extra columns of a motor model: the plot, the entity and the column.
+MOTOR = (("command", "feedback", "axis0_feedback"), ("velocity", "actual_velocity", "axis0_actual_velocity"),
+         ("torque", "torque", "axis0_torque"), ("torque", "actual_torque", "axis0_actual_torque"))
+# Cases whose recording leaves out the move to the starting position.
+FROM_START = {"single-turn-half-turn", "ecam-single-turn", "homing-limit-on"}
+# Cases whose paths are all drawn at the same scale: (x range, y range) with the Y axis pointing down.
+PATH_RANGE = {"arc-radius-sign": ((-90, 390), (-350, 350)), "full-circle": ((-20, 420), (-220, 220)),
+              "arc-through-point": ((-20, 420), (-220, 220)), "pvt-group-stop": ((-20, 420), (-220, 220)),
+              "rotation-center-range": ((-850, 850), (-450, 850)), "spline-short-step": ((-30, 1080), (-250, 200)),
+              "linear-join-moving-axis": ((-50, 1050), (-550, 50))}
 COLORS = [[31, 119, 180], [255, 127, 14], [44, 160, 44]]
 
 
@@ -154,10 +213,12 @@ def record(case, source, output):
         tables = []
         for mode in modes:
             rows = load(source / f"{mode}.csv")
-            if case == "single-turn-half-turn":
-                # Exclude the move that sets up the starting coordinate.
-                start = next(i for i, row in enumerate(rows) if "read start:" in row["event"])
+            if case in FROM_START:
+                start = next(i for i, row in enumerate(rows) if "read start" in row["event"])
                 rows = rows[start:]
+            motor = "axis0_torque" in rows[0]
+            if motor:  # Leave out the cycles in which the motor model is connected.
+                rows = rows[next(i for i, row in enumerate(rows) if row["event"]) - 10:]
             notes.append(f"- {mode}.csv, {rows[0]['cycle_ms']} ms per cycle, "
                          f"cycles {rows[0]['cycle']}–{rows[-1]['cycle']}, {len(rows)} rows")
             axes = sum(k.endswith("_command") for k in rows[0])
@@ -170,6 +231,10 @@ def record(case, source, output):
             for name in ("command", "velocity", "acceleration", "op_state", "detail_op_state"):
                 for i in range(axes):
                     stream.log(f"{mode}/{name}/axis{i}", rr.SeriesLines(colors=COLORS[i], names=f"axis{i}"), static=True)
+            if motor:
+                for plot, name, _ in MOTOR:
+                    stream.log(f"{mode}/{name}/axis0", rr.SeriesLines(
+                        colors=COLORS[0] if name == plot else COLORS[1], names=name.replace("_", " ")), static=True)
             if close_up is not None:
                 # The viewer averages dense series by default, which would hide a velocity that alternates every cycle.
                 for i in range(axes):
@@ -198,6 +263,9 @@ def record(case, source, output):
                     if extra == "acceleration":
                         stream.log(f"{mode}/acceleration/axis{i}", rr.Scalars((v - before[i]) / (ms / 1000)))
                     before[i] = v
+                if motor:
+                    for _, name, column in MOTOR:
+                        stream.log(f"{mode}/{name}/axis0", rr.Scalars(float(r[column])))
                 if extra == "difference":
                     stream.log(f"{mode}/difference", rr.Scalars(p[1] - p[0]))
                 if extra == "output":
@@ -208,7 +276,11 @@ def record(case, source, output):
                     stream.log(f"{mode}/events", rr.TextLog(r["event"]))
             if points:
                 stream.log(f"{mode}/path", rr.LineStrips2D([points]), static=True)
-            ts = lambda name, title: rrb.TimeSeriesView(origin=f"{mode}/{name}", name=title)
+            def ts(name, title):
+                names = [n for plot, n, _ in MOTOR if plot == name] if motor else []
+                if not names:
+                    return rrb.TimeSeriesView(origin=f"{mode}/{name}", name=title)
+                return rrb.TimeSeriesView(origin=f"/{mode}", name=title, contents=[f"/{mode}/{n}/**" for n in dict.fromkeys([name, *names])])
             if case == "single-turn-half-turn":
                 views = [
                     rrb.TimeSeriesView(origin=f"{mode}/command", name=f"{mode}: position",
@@ -219,7 +291,10 @@ def record(case, source, output):
             else:
                 views = [ts("command", f"{mode}: position"), ts("velocity", "velocity")]
             if extra == "path":
-                views.append(rrb.Spatial2DView(origin=f"{mode}/path", name="path (Y up)"))
+                bounds = PATH_RANGE.get(case)
+                views.append(rrb.Spatial2DView(
+                    origin=f"{mode}/path", name="path (Y up)",
+                    visual_bounds=rrb.VisualBounds2D(x_range=bounds[0], y_range=bounds[1]) if bounds else None))
             elif pulse_width:
                 around = [rr.TimeRangeBoundary.absolute(seconds=(first + d) * ms / 1000) for d in (-5, 25)]
                 views.append(rrb.TimeSeriesView(origin=f"{mode}/output", name="output 0.0, 30 ms close-up",
@@ -237,6 +312,7 @@ def record(case, source, output):
             signals = [f"{name}/axis{i}" for name in ("command", "velocity", "acceleration", "op_state", "detail_op_state")
                        if name != "acceleration" or extra == "acceleration" for i in range(axes)]
             signals += [extra] if extra in ("input", "difference", "output") else []
+            signals += [f"{name}/axis0" for _, name, _ in MOTOR] if motor else []
             tables.append(rrb.DataframeView(origin=f"/{mode}", name=mode, query=rrb.archetypes.DataframeQuery(
                 timeline="cycle_counter", auto_scroll=True,
                 select=["cycle_counter", *(f"/{mode}/{signal}:Scalars:scalars" for signal in signals), f"/{mode}/events:TextLog:text"])))

@@ -199,7 +199,7 @@ void Session::note(const std::string& text) {
 }
 
 void Session::until(const std::string& what, const std::function<bool(const CoreMotionStatus&)>& ready) {
-    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    const auto deadline = std::chrono::steady_clock::now() + 20s;  // Cycles can lag behind the clock on a virtual machine.
     while (std::chrono::steady_clock::now() < deadline) {
         if (ready(status())) return;
         std::this_thread::yield();
@@ -210,18 +210,19 @@ void Session::until(const std::string& what, const std::function<bool(const Core
 void Session::settle() {
     auto still = std::chrono::steady_clock::now();
     const auto deadline = still + 8s;
-    while (std::chrono::steady_clock::now() - still < 40ms) {
+    while (true) {
         const auto s = status();
         const auto now = std::chrono::steady_clock::now();
         for (int i = 0; i < axis_count; ++i) {
             if (std::abs(s.axesStatus[i].velocityCmd) > 1e-6) still = now;
         }
+        if (now - still >= 40ms) return;  // Judged on a fresh status, even if this thread was held up.
         if (now > deadline) throw std::runtime_error("Axes did not come to rest");
         std::this_thread::sleep_for(1ms);
     }
 }
 
-void Session::write(const std::filesystem::path& output, int axes, bool log_input) const {
+void Session::write(const std::filesystem::path& output, int axes, bool log_input, bool motor) const {
     if (std::filesystem::exists(output)) throw std::runtime_error("Output exists: " + output.string());
     auto temporary = output;
     temporary += ".partial";
@@ -229,6 +230,7 @@ void Session::write(const std::filesystem::path& output, int axes, bool log_inpu
     csv << "cycle,cycle_ms";
     for (int i = 0; i < axes; ++i) {
         for (const char* field : {"command", "feedback", "velocity", "op_state", "detail_op_state"}) csv << ",axis" << i << '_' << field;
+        if (motor) csv << ",axis" << i << "_actual_velocity,axis" << i << "_torque,axis" << i << "_actual_torque";
     }
     if (log_input) csv << ",input";
     csv << ",output,event\n" << std::setprecision(12);
@@ -240,6 +242,7 @@ void Session::write(const std::filesystem::path& output, int axes, bool log_inpu
         for (int i = 0; i < axes; ++i) {
             const auto& a = frame.logAxisData[i];
             csv << ',' << a.commandPos << ',' << a.feedbackPos << ',' << a.commandVelocity << ',' << a.opState << ',' << a.detailOpState;
+            if (motor) csv << ',' << a.feedbackVelocity << ',' << a.commandTrq << ',' << a.feedbackTrq;
         }
         if (log_input) csv << ',' << (static_cast<unsigned char>(frame.logIOData.input[0]) & 1);
         csv << ',' << static_cast<int>(static_cast<unsigned char>(frame.logIOData.output[0])) << ",\"";
@@ -280,7 +283,7 @@ int main(int argc, char** argv) {
             std::cout << argv[i] << std::endl;
             try {
                 session->record(experiment.run, experiment.log_input);
-                session->write(directory / (std::string(argv[i]) + ".csv"), experiment.axes, experiment.log_input);
+                session->write(directory / (std::string(argv[i]) + ".csv"), experiment.axes, experiment.log_input, experiment.motor);
             } catch (const std::exception& e) {
                 std::cout << "  FAILED: " << e.what() << std::endl;
                 ++failures;
