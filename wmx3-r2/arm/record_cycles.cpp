@@ -1,6 +1,6 @@
-// Writes the command position and velocity of the six joints in every engine cycle (1 ms) to a CSV file,
-// from the first motion until two seconds without motion. It only reads.
-// Usage: record_cycles <new CSV file>
+// Writes the command position and velocity of the six joints and output byte 1 in every engine cycle (1 ms) to a CSV file,
+// from the first motion until some seconds without motion (2 by default). It only reads.
+// Usage: record_cycles <new CSV file> [seconds]
 // The WMX R2 launch file must already be running, on the Simulation platform.
 #include <WMX3Api.h>
 #include <CoreMotionApi.h>
@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -27,8 +28,8 @@ void check(int code, const std::string& operation) {
     if (code != 0) throw std::runtime_error(operation + ": WMX3 error " + std::to_string(code));
 }
 
-void record(const std::filesystem::path& output) {
-    if (std::filesystem::exists(output)) throw std::runtime_error("Output exists: " + output.string());
+void record(const std::filesystem::path& path, int still) {
+    if (std::filesystem::exists(path)) throw std::runtime_error("Output exists: " + path.string());
     WMX3Api api;
     check(api.CreateDevice(WMX3_SDK_PATH, DeviceType::DeviceTypeNormal, 5000), "CreateDevice");
     struct Device {
@@ -57,12 +58,14 @@ void record(const std::filesystem::path& output) {
         }
     } closer{log};
     check(log.SetMemoryLog(0, &axes, &options), "SetMemoryLog");
+    IOAddress output(1, 0, 8);  // Address, bit, size in bits.
+    check(log.SetMemoryIOLog(0, nullptr, 0, &output, 1), "SetMemoryIOLog");
     check(log.StartMemoryLog(0), "StartMemoryLog");
     std::cout << "recording" << std::endl;
 
     std::vector<MemoryLogDatas> frames;
     auto data = std::make_unique<MemoryLogData>();
-    for (int moved = -1; moved < 0 || static_cast<int>(frames.size()) - moved < 2000; std::this_thread::sleep_for(5ms)) {
+    for (int moved = -1; moved < 0 || static_cast<int>(frames.size()) - moved < still; std::this_thread::sleep_for(5ms)) {
         do {
             check(log.GetMemoryLogData(0, data.get()), "GetMemoryLogData");
             if (data->overflowFlag) throw std::runtime_error("Memory log overflow");
@@ -75,17 +78,17 @@ void record(const std::filesystem::path& output) {
         } while (data->count == constants::maxMemLogDataSize);
     }
 
-    std::ofstream csv(output);
+    std::ofstream csv(path);
     csv << "cycle";
     for (const char* name : {"position", "velocity"})
         for (int i = 1; i <= joint_count; ++i) csv << ",joint" << i << '_' << name;
-    csv << '\n' << std::fixed << std::setprecision(8);
+    csv << ",output\n" << std::fixed << std::setprecision(8);
     for (std::size_t n = 0; n < frames.size(); ++n) {
         if (n && frames[n].cycleCounter != frames[n - 1].cycleCounter + 1) throw std::runtime_error("Cycle gap in the memory log");
         csv << n;
         for (int i = 0; i < joint_count; ++i) csv << ',' << frames[n].logAxisData[i].commandPos;
         for (int i = 0; i < joint_count; ++i) csv << ',' << frames[n].logAxisData[i].commandVelocity;
-        csv << '\n';
+        csv << ',' << static_cast<int>(static_cast<unsigned char>(frames[n].logIOData.output[0])) << '\n';
     }
     csv.close();
     if (!csv) throw std::runtime_error("Incomplete recording");
@@ -93,12 +96,12 @@ void record(const std::filesystem::path& output) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::cerr << "Usage: record_cycles <new CSV file>" << std::endl;
+    if (argc < 2 || argc > 3 || (argc == 3 && std::atoi(argv[2]) < 1)) {
+        std::cerr << "Usage: record_cycles <new CSV file> [seconds]" << std::endl;
         return 2;
     }
     try {
-        record(argv[1]);
+        record(argv[1], argc == 3 ? std::atoi(argv[2]) * 1000 : 2000);
     } catch (const std::exception& e) {
         std::cerr << e.what() << std::endl;
         return 1;

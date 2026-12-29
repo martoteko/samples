@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has eleven experiments: a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has sixteen experiments: a sphere with bumps (`arm/bumpy_sphere.py`), a path that is corrected with a distance sensor (`arm/follow_sphere.py`), a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -130,6 +130,99 @@ ros2 run wmx_r2_observe record_cycles few.csv       # then: python3 arm/trace_sp
 With 10 points per second, the commands stay within 0.001 mm of the sphere and 0.001 degrees of its normal, at 39.99 to 40.01 mm/s. With 1 point per second, the tool is up to 6.4 mm inside the sphere. `sphere_to_rrd.py <CSV file>` prints these values, and `sphere_to_csv.py` writes them every 5 ms.
 
 If `record_cycles` is stopped by force, the log channel stays open and the next run fails with error 69657. Restart `launch.sh`.
+
+## On a busy computer
+
+`arm/busy_sphere.py` traces the same spiral at 40 mm/s while other programs only calculate. `trajectory` sends the whole path once to `joint_trajectory_controller`; `stream` sends one target every 10 ms to `joint_position_controller`, 50 ms ahead by default. The second argument is the number of busy programs. They run only during the tracing, and the computer responds slowly then. **Simulation only.** Start `./launch.sh arm`, and `record_cycles` in another terminal before each run:
+
+```bash
+ros2 run wmx_r2_observe record_cycles stream.csv    # then: python3 arm/busy_sphere.py stream 64
+ros2 run wmx_r2_observe record_cycles once.csv      # then: python3 arm/busy_sphere.py trajectory 64
+ros2 run wmx_r2_observe record_cycles quiet.csv     # then: python3 arm/busy_sphere.py stream 0
+/opt/rerun-venv/bin/python arm/busy_to_rrd.py stream.csv once.csv quiet.csv movensys-manipulator busy.rrd
+```
+
+On 4 cores with 64 busy programs, the speed stays at 40.0 mm/s when the trajectory is sent once, and varies from 0 to 117 mm/s when the targets are sent one by one (three runs each). `busy_to_rrd.py <CSV file>` prints these values.
+
+## An output at chosen places
+
+`arm/path_output.cpp` is a node that runs next to WMX R2 and switches output 1.0 at given times of the next trajectory, with events in the WMX3 engine. WMX R2 itself is unchanged. The action `/path_output/follow_joint_trajectory` has the type `control_msgs/action/FollowJointTrajectory`: the goal has one joint, `output`, and each point has a time and 1 (on) or 0 (off). The last point must be 0, because all remaining events fire when the arm is stopped on the way. Send this goal while the arm stands still, and the trajectory of the arm after it is accepted. The goal ends when the arm stops. Every trajectory after that needs a new goal.
+
+`arm/dispense_sphere.py` traces the spiral and switches every 60 degrees around the sphere (`arm/dispense_plan.py`), 18 times. `engine` uses the node; `clock` and `feedback` call the service `/wmx/io/set_out_bit` of WMX R2 during the motion, by the time since the start or by the position in `/joint_states`. The second argument is the number of busy programs. **Simulation only.** Build, start `./launch.sh arm` and the node, and start `record_cycles` in another terminal before each run. The 4 is the number of seconds without motion that ends the recording:
+
+```bash
+ros2 run wmx_r2_observe path_output
+ros2 run wmx_r2_observe record_cycles engine.csv 4    # then: python3 arm/dispense_sphere.py engine 64
+ros2 run wmx_r2_observe record_cycles clock.csv 4     # then: python3 arm/dispense_sphere.py clock 64
+/opt/rerun-venv/bin/python arm/dispense_to_rrd.py clock.csv engine.csv movensys-manipulator dispense.rrd
+```
+
+On 4 cores with 64 busy programs, all switches come within 0.08 mm of their places with `engine`, up to 9.4 mm late with `clock`, and up to 28.7 mm late with `feedback` (three runs each; the two callers are Python programs with ordinary priority). `dispense_to_rrd.py <CSV file>` prints these values. With `--csv <new CSV file>` before the files, it also writes a table.
+
+## A new destination without a stop
+
+`arm/seamless_trajectory.cpp` is a node that runs next to WMX R2 and takes a new trajectory while the arm is moving. WMX R2 itself is unchanged. The action `/seamless/follow_joint_trajectory` has the type `control_msgs/action/FollowJointTrajectory`. The motion continues from the present position, velocity and acceleration, so do not send a start point; give velocities and accelerations for the points on the way (0 when left out). Goals above 3 rad/s or 10 rad/s^2 are rejected, and the old motion goes on. A replaced goal ends as aborted, with the text "Replaced by a newer goal". Do not use the trajectory action of WMX R2 at the same time.
+
+The node sends a position for every 1 ms through the `CyclicBuffer` of WMX3 and keeps 50 ms in it (`-p lead_ms:=50`). `-p priority:=20` refills it from a real-time thread; the default is an ordinary one. The buffer stays open: with a `CloseCyclicBuffer` after every goal, the engine API stopped answering (error 270) after 2 to 30 short goals.
+
+`arm/redirect_arm.py` moves from A to B and changes the destination to C after 1.2 s. `seamless` uses the node, `cancel` cancels the goal of WMX R2 and sends the new one after the stop, and `overwrite` shows that WMX R2 refuses a goal during a motion (error 1554). The second argument is the number of busy programs. **Simulation only: nothing checks for collisions.** Build, start `./launch.sh arm` and the node, and start `record_cycles` in another terminal before each run:
+
+```bash
+ros2 run wmx_r2_observe seamless_trajectory
+ros2 run wmx_r2_observe record_cycles seamless.csv 4    # then: python3 arm/redirect_arm.py seamless
+ros2 run wmx_r2_observe record_cycles cancel.csv 4      # then: python3 arm/redirect_arm.py cancel
+/opt/rerun-venv/bin/python arm/redirect_to_rrd.py cancel.csv seamless.csv movensys-manipulator redirect.rrd
+```
+
+From A to C takes 3.0 s with `seamless` and 3.9 s with `cancel` (three runs each, no busy programs). `redirect_to_rrd.py <CSV file>` prints these values.
+
+## A path that is corrected with a distance sensor
+
+`seamless_trajectory` also takes the values of a distance sensor. Publish the gap between the tool and the surface to `/seamless/gap` (`std_msgs/msg/Float64`, in meters, above 0 when the tool is too far). While a goal is running, `/seamless/correct` (`std_srvs/srv/SetBool`) with `true` moves the arm along the tool, on top of the trajectory, until the gap is 0; `false` takes it back. The correction stays within 3 mm. `-p smoothing_ms:=10` makes it calmer (more) or faster (less).
+
+`arm/distance_sensor.cpp` stands in for the sensor. It calculates the gap from the command positions, to a sphere that is 1 mm further along x than `sphere.py` says (`-p offset_mm:="[1.0, 0.0, 0.0]"`). `-p noise_mm:=0.05` adds noise, and `-p delay_ms:=20` makes the values late.
+
+**Simulation only. Nothing stops the arm when the sensor stops:** the last correction stays, and the goal still ends as a success. Nothing checks for collisions either.
+
+This needs Eigen (`apt install libeigen3-dev`). Build, start `./launch.sh arm`, the node and the sensor, and start `record_cycles` in another terminal before each run:
+
+```bash
+ros2 run wmx_r2_observe seamless_trajectory --ros-args -p lead_ms:=5    # As in the article. Prefer 50 for other uses: see the next section.
+ros2 run wmx_r2_observe distance_sensor
+ros2 run wmx_r2_observe record_cycles plain.csv 4      # then: python3 arm/follow_sphere.py plain
+ros2 run wmx_r2_observe record_cycles correct.csv 4    # then: python3 arm/follow_sphere.py correct
+/opt/rerun-venv/bin/python arm/follow_to_rrd.py plain.csv correct.csv movensys-manipulator follow.rrd
+```
+
+The largest error is 0.66 mm without the sensor and 0.012 mm with it, or 0.035 mm with `lead_ms` 50 (three runs each). `follow_to_rrd.py <CSV file>` prints these values.
+
+## A sphere with bumps, and a sensor that looks ahead
+
+`arm/bumps.py` describes the sphere with smooth bumps, 1.5 mm high and 30 mm apart. `distance_sensor` has the same shape with `-p bump_mm:=1.5`. A correction is always a little late, so on bumps it leaves an error. With `-p ahead_mm:=3.0` the sensor measures 3 mm in front of the tool, in the direction of travel, and publishes the measured points to `/seamless/surface` (`geometry_msgs/msg/Point`, in meters, in the frame of the base) instead of the gap. `seamless_trajectory` finds out when the tool gets to each point and corrects the path at that time. It needs the length of the tool for this (`-p tool_mm:=50.0`). The first 3 mm are not measured.
+
+`arm/bumpy_sphere.py` has four modes. `plain` sends the path of the sphere without bumps, and `sensor` lets the node correct it. `known` puts the bumps into the path, and `normal` also turns the tool with them. **Simulation only: the sensor is a calculation, and nothing checks for collisions.** Start `./launch.sh arm`, the node and the sensor, and start `record_cycles` in another terminal before each run:
+
+```bash
+ros2 run wmx_r2_observe seamless_trajectory --ros-args -p lead_ms:=50
+ros2 run wmx_r2_observe distance_sensor --ros-args -p offset_mm:="[0.0, 0.0, 0.0]" -p bump_mm:=1.5 -p ahead_mm:=3.0
+ros2 run wmx_r2_observe record_cycles ahead.csv 4    # then: python3 arm/bumpy_sphere.py sensor
+```
+
+Start the sensor again without `ahead_mm` for `below.csv`. The recording in the article was made with `lead_ms:=5` for both files. Use 5 only in Simulation and only to get the same waveforms, because the arm can stop abruptly. `bumpy_sphere.py normal 15` runs at 15 mm/s, because the joints would need too much acceleration at 40 mm/s.
+
+```bash
+/opt/rerun-venv/bin/python arm/bumpy_to_rrd.py below.csv ahead.csv movensys-manipulator bumpy.rrd
+python3 arm/bumpy_to_rrd.py 40 ahead.csv    # Prints the largest errors. 40 is the speed in mm/s.
+```
+
+| Sensor | `lead_ms` | Largest error |
+| --- | ---: | ---: |
+| not used (`plain`) | 5 or 50 | 1.50 mm |
+| at the tool | 5 / 50 | 0.29 / 0.82 mm |
+| 3 mm ahead | 5 or 50 | 0.048 mm |
+| 5 mm ahead | 5 or 50 | 0.12 mm |
+
+Three runs each. **Prefer `lead_ms` 50.** With 5, the buffer ran empty in 3 of 38 runs, and the arm stopped for 1 to 3 ms without decelerating.
 
 ## Around a box with MoveIt 2
 
