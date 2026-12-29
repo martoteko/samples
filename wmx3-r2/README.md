@@ -217,7 +217,7 @@ python3 arm/bumpy_to_rrd.py 40 ahead.csv    # Prints the largest errors. 40 is t
 
 | Sensor | `lead_ms` | Largest error |
 | --- | ---: | ---: |
-| not used (`plain`) | 50 | 1.50 mm |
+| not used (`plain`) | 5 or 50 | 1.50 mm |
 | at the tool | 5 / 50 | 0.29 / 0.82 mm |
 | 3 mm ahead | 5 or 50 | 0.048 mm |
 | 5 mm ahead | 5 or 50 | 0.12 mm |
