@@ -43,11 +43,16 @@ def path():
         orientation = lean(normal, down)
         seed = solve(CENTER + (RADIUS + lift) * normal - TOOL * orientation[:, 2], orientation, seed)
         angles.append(seed)
+    return (*derive(times, angles), total)
+
+
+def derive(times, angles):
+    """Every 10th point, with the velocity and the acceleration of the joints."""
     velocities = np.gradient(angles, STEP, axis=0)
     velocities[[0, -1]] = 0
     accelerations = np.gradient(velocities, STEP, axis=0)
     accelerations[[0, -1]] = 0
-    return times[::EVERY], np.array(angles)[::EVERY], velocities[::EVERY], accelerations[::EVERY], total
+    return times[::EVERY], np.array(angles)[::EVERY], velocities[::EVERY], accelerations[::EVERY]
 
 
 def wait(future):
@@ -55,11 +60,8 @@ def wait(future):
     return future.result()
 
 
-if __name__ == '__main__':
-    mode, busy = sys.argv[1:] + ['correct', '0'][len(sys.argv) - 1:]
-    if mode not in ('correct', 'plain'):
-        raise SystemExit(__doc__)
-    times, angles, velocities, accelerations, total = path()
+def run(name, times, angles, velocities, accelerations, total, correct, busy):
+    """Send the path to seamless_trajectory, and switch the correction on for the spiral."""
     action = ActionClient(node, FollowJointTrajectory, '/seamless/follow_joint_trajectory')
     switch = node.create_client(SetBool, '/seamless/correct')
     client.wait_for_server()
@@ -71,22 +73,29 @@ if __name__ == '__main__':
     goal.trajectory.points = [
         JointTrajectoryPoint(positions=a.tolist(), velocities=v.tolist(), accelerations=b.tolist(), time_from_start=Duration(seconds=float(t)).to_msg())
         for t, a, v, b in zip(times[1:], angles[1:], velocities[1:], accelerations[1:])]
-    programs = [subprocess.Popen([sys.executable, '-c', 'while True: pass']) for _ in range(int(busy))]
+    programs = [subprocess.Popen([sys.executable, '-c', 'while True: pass']) for _ in range(busy)]
     try:
         handle = wait(action.send_goal_async(goal))
         begin = time.monotonic()
         if not handle.accepted:
             raise SystemExit('The goal was rejected')
-        if mode == 'correct':
+        if correct:
             for on, when in ((True, MOVE + 0.1), (False, MOVE + WAIT + total + 0.1)):
                 time.sleep(max(0, begin + when - time.monotonic()))
                 answer = wait(switch.call_async(SetBool.Request(data=on)))
                 if not answer.success:
                     raise SystemExit(answer.message)
         end = wait(handle.get_result_async()).result
-        print(f'{mode}, {busy} busy programs: error_code {end.error_code} {end.error_string}')
+        print(f'{name}, {busy} busy programs: error_code {end.error_code} {end.error_string}')
     finally:
         for program in programs:
             program.kill()
     time.sleep(1)
     by_joints(np.zeros(6), count=31)
+
+
+if __name__ == '__main__':
+    mode, busy = sys.argv[1:] + ['correct', '0'][len(sys.argv) - 1:]
+    if mode not in ('correct', 'plain'):
+        raise SystemExit(__doc__)
+    run(mode, *path(), mode == 'correct', int(busy))

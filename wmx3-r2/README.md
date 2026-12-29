@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has fifteen experiments: a path that is corrected with a distance sensor (`arm/follow_sphere.py`), a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has sixteen experiments: a sphere with bumps (`arm/bumpy_sphere.py`), a path that is corrected with a distance sensor (`arm/follow_sphere.py`), a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -195,6 +195,33 @@ ros2 run wmx_r2_observe record_cycles correct.csv 4    # then: python3 arm/follo
 ```
 
 The largest error is 0.66 mm without the sensor and 0.012 mm with it, or 0.035 mm with `lead_ms` 50 (three runs each). `follow_to_rrd.py <CSV file>` prints these values.
+
+## A sphere with bumps, and a sensor that looks ahead
+
+`arm/bumps.py` describes the sphere with smooth bumps, 1.5 mm high and 30 mm apart. `distance_sensor` has the same shape with `-p bump_mm:=1.5`. A correction is always a little late, so on bumps it leaves an error. With `-p ahead_mm:=3.0` the sensor measures 3 mm in front of the tool, in the direction of travel, and publishes the measured points to `/seamless/surface` (`geometry_msgs/msg/Point`, in meters, in the frame of the base) instead of the gap. `seamless_trajectory` finds out when the tool gets to each point and corrects the path at that time. It needs the length of the tool for this (`-p tool_mm:=50.0`). The first 3 mm are not measured.
+
+`arm/bumpy_sphere.py` has four modes. `plain` sends the path of the sphere without bumps, and `sensor` lets the node correct it. `known` puts the bumps into the path, and `normal` also turns the tool with them. **Simulation only: the sensor is a calculation, and nothing checks for collisions.** Start `./launch.sh arm`, the node and the sensor, and start `record_cycles` in another terminal before each run:
+
+```bash
+ros2 run wmx_r2_observe seamless_trajectory --ros-args -p lead_ms:=50
+ros2 run wmx_r2_observe distance_sensor --ros-args -p offset_mm:="[0.0, 0.0, 0.0]" -p bump_mm:=1.5 -p ahead_mm:=3.0
+ros2 run wmx_r2_observe record_cycles ahead.csv 4    # then: python3 arm/bumpy_sphere.py sensor
+```
+
+Start the sensor again without `ahead_mm` for `below.csv`. `bumpy_sphere.py normal 15` runs at 15 mm/s, because the joints would need too much acceleration at 40 mm/s.
+
+```bash
+/opt/rerun-venv/bin/python arm/bumpy_to_rrd.py below.csv ahead.csv movensys-manipulator bumpy.rrd
+python3 arm/bumpy_to_rrd.py 40 ahead.csv    # Prints the largest errors. 40 is the speed in mm/s.
+```
+
+| Sensor | `lead_ms` | Largest error |
+| --- | ---: | ---: |
+| not used (`plain`) | 50 | 1.50 mm |
+| at the tool | 5 / 50 | 0.29 / 0.82 mm |
+| 3 mm ahead | 5 or 50 | 0.048 mm |
+
+Three runs each. **Prefer `lead_ms` 50.** With 5, the buffer ran empty in 3 of 43 runs, and the arm stopped for 1 to 3 ms without decelerating.
 
 ## Around a box with MoveIt 2
 

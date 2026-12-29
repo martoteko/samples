@@ -9,12 +9,15 @@
 // It can also follow a distance sensor. Publish the gap between the tool and the surface to /seamless/gap (std_msgs/msg/Float64)
 // in meters, above 0 when the tool is too far, and call /seamless/correct (std_srvs/srv/SetBool) during a goal. With true, the arm
 // moves along the tool, on top of the trajectory, until the gap is 0. With false, it goes back to the trajectory. Both take 0.5 s.
+// A sensor that looks ahead of the tool publishes the points of the surface to /seamless/surface (geometry_msgs/msg/Point) instead,
+// in meters in the frame of the base. Each one is used when the tool gets there, so the correction is not late.
 // The correction stays within 3 mm. Without new values it stays as it is. The end of the goal ends it too.
 //
-// Usage: ros2 run wmx_r2_observe seamless_trajectory --ros-args -p lead_ms:=50 -p priority:=0 -p smoothing_ms:=10
+// Usage: ros2 run wmx_r2_observe seamless_trajectory --ros-args -p lead_ms:=50 -p priority:=0 -p smoothing_ms:=10 -p tool_mm:=50.0
 // lead_ms: how much motion waits in the engine. A new goal takes effect after this time.
 // priority: 1 to 99 fills the buffer in a real-time thread (needs root). 0 uses an ordinary one.
 // smoothing_ms: more makes the correction calmer when the values of the sensor are not, and slower.
+// tool_mm: length of the tool on the flange, for /seamless/surface.
 // The WMX R2 launch file must already be running, on the Simulation platform. Do not use the action of WMX R2 at the same time.
 #include <WMX3Api.h>
 #include <CoreMotionApi.h>
@@ -29,6 +32,7 @@
 #include <cmath>
 #include <deque>
 #include <control_msgs/action/follow_joint_trajectory.hpp>
+#include <geometry_msgs/msg/point.hpp>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -127,7 +131,20 @@ public:
     // A new value of the sensor. now is the shift that the arm had at that moment, so now + gap is where the surface is.
     void measure(double gap, double now) { surface_ = std::clamp(now + gap, -max_shift, max_shift); }
     void follow(bool on) { on_ = on; }
-    double next() {
+    void forget() { known_.clear(); }  // The times of a new trajectory start from 0 again.
+    // A place ahead: the shift that the arm will need at this time of the trajectory. now is the time of the next call of next().
+    void expect(double time, double shift, double now) {
+        if (known_.empty()) known_.emplace_back(now + 2 * smoothing_, value_);
+        if (time > known_.back().first) known_.emplace_back(time, std::clamp(shift, -max_shift, max_shift));
+    }
+    // The shift for this time of the trajectory.
+    double next(double time) {
+        if (!known_.empty()) {
+            time += 2 * smoothing_;  // The value below comes this much later than the target.
+            while (known_.size() > 1 && known_[1].first <= time) known_.pop_front();
+            const auto [t, s] = known_[0];
+            surface_ = known_.size() == 1 || time < t ? s : s + (known_[1].second - s) * (time - t) / (known_[1].first - t);
+        }
         blend_ = std::clamp(blend_ + (on_ ? cycle : -cycle) / blend_time, 0.0, 1.0);
         const double target = surface_ * blend_ * blend_ * (3 - 2 * blend_);
         speed_ += ((target - value_) / smoothing_ - 2 * speed_) / smoothing_ * cycle;
@@ -142,6 +159,7 @@ private:
     double smoothing_;  // [s]
     double surface_ = 0, blend_ = 0, value_ = 0, speed_ = 0;
     bool on_ = false, still_ = true;
+    std::deque<std::pair<double, double>> known_;  // Times and shifts, from the places ahead.
 };
 
 class SeamlessTrajectory : public rclcpp::Node {
@@ -149,6 +167,7 @@ public:
     SeamlessTrajectory() : Node("seamless_trajectory") {
         lead_ = declare_parameter("lead_ms", 50);
         const int priority = declare_parameter("priority", 0);
+        tool_ = declare_parameter("tool_mm", 50.0) / 1000;
         smoothing_ = declare_parameter("smoothing_ms", 10) / 1000.0;
         if (smoothing_ < 0.005 || smoothing_ > 0.5) throw std::runtime_error("Parameter out of range");
         if (lead_ < 5 || lead_ > capacity / 2 || priority < 0 || priority > 99) throw std::runtime_error("Parameter out of range");
@@ -186,6 +205,8 @@ public:
             });
         gap_ = create_subscription<std_msgs::msg::Float64>("seamless/gap", rclcpp::SensorDataQoS().keep_last(1),
             [this](const std_msgs::msg::Float64& message) { measured(message.data); });
+        surface_ = create_subscription<geometry_msgs::msg::Point>("seamless/surface", rclcpp::SensorDataQoS().keep_last(10),
+            [this](const geometry_msgs::msg::Point& point) { seen({point.x, point.y, point.z}); });
         correct_ = create_service<std_srvs::srv::SetBool>("seamless/correct",
             [this](const std_srvs::srv::SetBool::Request::SharedPtr request, std_srvs::srv::SetBool::Response::SharedPtr response) {
                 std::lock_guard lock(mutex_);
@@ -215,6 +236,30 @@ private:
         if (buffer_.GetStatus(&axes_, &status) != 0) return;
         const std::size_t ahead = status.status[0].remainCount;  // Cycles that the arm has not reached yet.
         if (ahead < shifts_.size()) shift_.measure(gap, shifts_[shifts_.size() - 1 - ahead]);
+    }
+
+    // A point of the surface ahead. Find when the line of the tool passes it, and how far the tool must be shifted there.
+    void seen(const Eigen::Vector3d& point) {
+        std::lock_guard lock(mutex_);
+        if (!running_ || planned() || !point.allFinite()) return;
+        const auto look = [&](int n) {  // Distance from the line of the tool, and along it from the tip.
+            const Flange f = flange(plan_.at(n * cycle).position);
+            const Eigen::Vector3d away = point - f.position;
+            const double along = away.dot(f.orientation.col(2));
+            return std::pair((away - along * f.orientation.col(2)).norm(), along - tool_);
+        };
+        const int last = static_cast<int>(plan_.seconds / cycle);
+        CyclicBufferMultiAxisStatus status;
+        if (buffer_.GetStatus(&axes_, &status) != 0) return;
+        place_ = std::max(place_, queued_ - static_cast<int>(status.status[0].remainCount));
+        auto here = look(place_);
+        for (int i = 0; i < 300 && place_ < last; ++i) {
+            const auto next = look(place_ + 1);
+            if (next.first > here.first + 1e-9) break;
+            here = next;
+            ++place_;
+        }
+        if (here.first < 0.001) shift_.expect(place_ * cycle, here.second, (queued_ + 1) * cycle);
     }
 
     State now() {
@@ -274,8 +319,12 @@ private:
         plan_ = plan;
         goal_ = id;
         queued_ = 0;
+        place_ = 0;
         stopping_ = false;
-        if (running_) return;
+        if (running_) {
+            shift_.forget();
+            return;
+        }
         running_ = true;
         shift_ = Shift(smoothing_);
         shifts_.assign(1, 0.0);
@@ -302,7 +351,7 @@ private:
         commands_.resize(count);
         for (int i = 0; i < count; ++i) {
             State s = plan_.at((queued_ + i + 1) * cycle);
-            shifts_.push_back(shift_.next());
+            shifts_.push_back(shift_.next((queued_ + i + 1) * cycle));
             if (shifts_.size() > capacity) shifts_.pop_front();
             if (shifts_.back() != 0) correct(s);
             for (int j = 0; j < joints; ++j) {
@@ -345,6 +394,8 @@ private:
             }
             plan_ = plan;
             queued_ = 0;
+            place_ = 0;
+            shift_.forget();
             stopping_ = true;
             return;
         }
@@ -412,7 +463,8 @@ private:
     int lead_ = 50, queued_ = 0;  // Cycles.
     unsigned int lowest_ = capacity;
     bool running_ = false, stopping_ = false;
-    double smoothing_ = 0.01;
+    double smoothing_ = 0.01, tool_ = 0.05;  // [s], [m]
+    int place_ = 0;  // The cycle of the trajectory in which the tool gets to the last point of /seamless/surface.
     Shift shift_;
     std::deque<double> shifts_;  // Of the cycles in the engine, and of those before them.
     Joints extra_{};  // What the shift adds to the joint angles.
@@ -422,6 +474,7 @@ private:
     std::thread filler_;
     rclcpp_action::Server<Follow>::SharedPtr server_;
     rclcpp::Subscription<std_msgs::msg::Float64>::SharedPtr gap_;
+    rclcpp::Subscription<geometry_msgs::msg::Point>::SharedPtr surface_;
     rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr correct_;
 };
 
