@@ -354,3 +354,29 @@ Pass the actual file paths. The reader opens a temporary loopback server for eac
 It summarizes recorded scalar samples indexed by `cycle_counter` and pairs XY points only at matching cycles.
 XY positions are stored with single precision, so the last digits may differ from the CSV calculation.
 Use elapsed time to compare trials. Raw engine cycle numbers belong to individual trials.
+
+## Dispensing and conveyor replays
+
+Use Python 3.12 with `python -m pip install rerun-sdk==0.47.0 numpy`.
+In this folder, run the commands below with the two corresponding CSVs.
+For dispensing use `corner-stop.csv` and `corner-blend.csv` from the L-shaped
+corner example above. For the conveyor use `sensor-stop-1000.csv` and
+`sensor-stop-2000.csv` from the [virtual sensor experiment](../wmx3-motion-catalog/README.md#conveyor-stop-from-a-virtual-sensor).
+The second argument is the CSV directory. Choose a fresh output filename.
+
+```bash
+python to_machine_rrd.py dispenser . dispenser.rrd
+python -m rerun rrd verify dispenser.rrd
+python -m rerun dispenser.rrd
+python to_machine_rrd.py conveyor . conveyor.rrd
+python -m rerun rrd verify conveyor.rrd
+python -m rerun conveyor.rrd
+```
+
+The recorded timelines use `elapsed` to align independent runs. Use
+`cycle_counter` only to inspect the original cycles of a single trial.
+The converter expects continuous 1 ms data. Dispensing uses 0 to 600 ms
+from the first positive X velocity. Compare the commanded path and speed
+at 291 and 349 ms. The nozzle follows simulated feedback. The illustration
+does not simulate adhesive. Conveyor playback uses −70 to +240 ms from the
+input edge. The part and lamp illustrate feedback and the input signal.

@@ -301,3 +301,30 @@ started, wait about a minute first.
 
 The Signals tab compares trials on elapsed time. Open a trial's tab for a table indexed by its own engine cycle counter.
 Measurements lists each input file, cycle period, cycle range and row count.
+
+## Conveyor stop from a virtual sensor
+
+Reserve simulated input 0.0. Use an isolated Simulation session only. The
+two modes in `coordination.cpp` register an input event to request a normal
+`StopSingleAxis` on axis 0. They start a move to 1500 at speed 1000 or 2000,
+with acceleration and deceleration 10000. When the application sees a
+command position of at least 500, it injects input 0.0 with `SetInBit`.
+The host scheduling and input propagation can change the position at which
+the logged input rises. Use the edge in the log as the origin for each run.
+
+After building on Linux, use the unprivileged setup described above.
+
+```bash
+sdk="$HOME/wmx3/opt/wmx3"
+../wmx3-single-axis/run-unprivileged.sh ./build/motion "$sdk" logs sensor-stop-1000 sensor-stop-2000
+python -m pip install rerun-sdk==0.47.0 numpy
+python ../wmx3-single-axis/to_machine_rrd.py conveyor logs conveyor.rrd
+python -m rerun conveyor.rrd
+```
+
+Use a fresh output folder for the CSVs and a new recording name on each
+run. The replay uses the input edge at 0 ms. Watch the velocity at +1 ms
+and compare the first zero-speed positions. The plotted speeds are commands.
+The 3D part follows feedback relative to its own position at detection.
+These tests do not model mechanical slip or physical sensor latency.
+Do not use them to size a safety zone or design emergency stops.
