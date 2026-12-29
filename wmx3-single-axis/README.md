@@ -149,6 +149,49 @@ Bold is unavailable at the default Linux path. Run `python stage_video.py --stil
 for the WebP poster and `python stage_video.py` for the silent MP4. The 9 s
 clip renders a sample every 2 ms at 30 fps with pauses at both ends.
 
+## Inspection signals on a moving XY stage
+
+Use Simulation only, with axes 0 and 1, AdvancedMotion and simulated output
+byte 0 reserved for this test. No camera is required. Each mode traverses
+the same rounded L path. Three ON/OFF pairs use bit 0 of byte 0 on the
+first line. The time modes switch ON at 100, 150 and 200 ms for 10 ms each.
+The distance modes switch ON at 200, 400 and 600 units for 40 units each.
+The resulting pulse widths can differ. Compare rising edges.
+
+To record the four inputs, build as above and run one case at a time in
+an empty output directory. The example below uses the Linux setup under
+[Without root](#without-root), from this folder with no previous CSVs.
+
+```bash
+sdk="$HOME/wmx3/opt/wmx3"
+for mode in scan-time-slow scan-distance-slow scan-time-fast scan-distance-fast; do
+    ./run-unprivileged.sh ./build/motion "$sdk" "$mode" "$mode.csv" || break
+done
+```
+
+Alternatively download the four CSVs from the [inspection article](https://teko.tokyo/en/wmx3/examples/inspection/).
+Run in this folder with those CSVs. Only Python is needed for replay.
+
+```bash
+python -m pip install rerun-sdk==0.47.0 numpy
+python to_scan_rrd.py --input . --output inspection.rrd
+python -m rerun rrd verify inspection.rrd
+python -m rerun inspection.rrd
+```
+
+In Rerun, compare the two speed tabs at 350 ms on `elapsed`. Zero is the
+last stationary cycle before the X command first becomes positive. The
+recording keeps 0 to 800 ms and the raw cycle counter for each separate
+run. The table follows simulated feedback. The orange dots show commanded
+positions when the bit rises. White rings are the intended marks. At 4000
+both rows of dots match. At 2000 the time mode triggers at 150, 250 and
+350. The distance mode still triggers at 200, 400 and 600. These are
+simulation results, with no measurement of camera latency or exposure.
+
+With the optional catalog dependencies installed as above, run
+`python check_scan_rrd.py inspection.rrd` to compare the transforms, signal
+samples and all 12 trigger positions against the CSVs beside the recording.
+
 ## Sharp and rounded L-shaped corners
 
 Use the same two-axis Simulation setup with AdvancedMotion. The two modes
