@@ -1,5 +1,6 @@
-// Observations behind the planned velocity override, API buffer, buffer flow, and dynamic target guides on teko.tokyo.
+// Observations behind the planned velocity override, API buffer, buffer flow, dynamic target, and linear and coordinated positioning guides on teko.tokyo.
 // Usage: guides <WMX3 directory> <new output directory> <mode> [mode ...]
+#include <AdvancedMotionApi.h>
 #include <ApiBufferApi.h>
 #include <CoreMotionApi.h>
 #include <EventApi.h>
@@ -738,6 +739,162 @@ void dynamic(Session& s) {
     }
     b.Halt(0u); b.FreeApiBuffer(0);
 }
+// ---------------------------------------------------------------- linear
+
+void linear(Session& s) {
+    std::cout << "linear\n";
+    AdvancedMotion advanced(&s.api);
+    auto& adv = *advanced.advMotion;
+    auto& motion = *s.core.motion;
+    const auto profile = Profile::SetupTrapezoidal(1000, 10000, 10000);
+    auto line = [&](std::vector<double> target) {
+        Motion::LinearIntplCommand c;
+        c.axisCount = unsigned(target.size());
+        for (int i = 0; i < int(target.size()); ++i) { c.axis[i] = i; c.target[i] = target[i]; }
+        c.profile = profile;
+        return c;
+    };
+    auto pair = [&](double x, double y, double smooth = 0) {
+        AdvMotion::CoordinatedPosCommand c;
+        c.posCommand.axis = 0; c.posCommand.target = x; c.posCommand.profile = profile;
+        c.axis2 = 1; c.axis2Target = y; c.axis2SmoothRatio = smooth;
+        return c;
+    };
+    auto ratio = [&](std::vector<double> targets, double acc, double jerk) {
+        AdvMotion::CoordinatedJerkRatioPosCommand c;
+        c.posCommand.axis = 0; c.posCommand.target = 400; c.posCommand.profile = profile;
+        c.followerAxisCount = int(targets.size());
+        for (int i = 0; i < int(targets.size()); ++i) { c.followerAxis[i] = i + 1; c.followerAxisTarget[i] = targets[i]; c.followerAxisAcc[i] = acc; c.followerAxisJerkAccRatio[i] = jerk; }
+        return c;
+    };
+    // Runs one command from the origin and reports when each axis moved, and its peak speed and acceleration.
+    auto run = [&](const std::string& name, const std::function<int()>& start, std::ofstream* file = nullptr, const std::function<void()>& during = {}) {
+        s.home();
+        Recorder r(s);
+        const int code = start();
+        if (code == 0) { if (during) during(); for (int i = 0; i < axes; ++i) s.idle(i); }
+        auto& rows = r.finish();
+        std::cout << "  " << name << " -> " << code;
+        const int begin = first(rows, [&](auto& x) { return x.vel[0] || x.vel[1] || x.vel[2] || x.vel[3]; });
+        if (begin > 0) {
+            double off = 0, along = 0;
+            for (int i = begin; i < int(rows.size()); ++i) {
+                off = std::max(off, std::abs(300 * rows[i].pos[0] - 400 * rows[i].pos[1]) / 500);
+                along = std::max(along, std::hypot(rows[i].vel[0], rows[i].vel[1]));
+            }
+            std::cout << ", xy speed " << along << ", off line " << off;
+            int last = begin;
+            for (int a = 0; a < axes; ++a) {
+                double speed = 0, acc = 0; int from = -1, to = -1;
+                for (int i = begin; i < int(rows.size()); ++i) {
+                    speed = std::max(speed, std::abs(rows[i].vel[a])); acc = std::max(acc, std::abs(rows[i].vel[a] - rows[i - 1].vel[a]) * 1000);
+                    if (rows[i].pos[a] != rows[i - 1].pos[a]) { if (from < 0) from = i - begin; to = i - begin; }
+                }
+                if (from < 0) continue;
+                last = std::max(last, begin + to);
+                std::cout << " | axis " << a << ": " << from << ".." << to << " ms, speed " << speed << ", acc " << acc << ", end " << rows.back().pos[a];
+            }
+            if (file) for (int i = begin - 1; i <= last + 1 && i < int(rows.size()); ++i) if ((i - begin + 1) % 5 == 0 || i > last - 1)
+                *file << name << ',' << i - begin + 1 << ',' << rows[i].pos[0] << ',' << rows[i].pos[1] << ',' << rows[i].vel[0] << ',' << rows[i].vel[1] << '\n';
+        }
+        std::cout << '\n';
+        return code;
+    };
+    const std::string header = "case,ms,x,y,x_speed,y_speed\n";
+
+    std::cout << " methods\n";
+    auto methods = s.create("line-methods.csv"); methods << header;
+    run("StartPos", [&] { Motion::PosCommand c[] = {s.to(0, 400), s.to(1, 300)}; return motion.StartPos(2, c); }, &methods);
+    run("StartCoordinatedPos", [&] { auto c = pair(400, 300); return adv.StartCoordinatedPos(&c); }, &methods);
+    run("StartLinearIntplPos", [&] { auto c = line({400, 300}); return motion.StartLinearIntplPos(&c); }, &methods);
+    run("StartLinearIntplMov", [&] { auto c = line({400, 300}); return motion.StartLinearIntplMov(&c); });
+
+    std::cout << " limits\n";
+    auto limits = s.create("line-limits.csv"); limits << header;
+    for (double limit : {0., 600., 450., 300.}) run("y limit " + std::to_string(int(limit)), [&] { auto c = line({400, 300}); c.maxVelocity[1] = limit; return motion.StartLinearIntplPos(&c); }, &limits);
+    run("x limit 400, y limit 450", [&] { auto c = line({400, 300}); c.maxVelocity[0] = 400; c.maxVelocity[1] = 450; return motion.StartLinearIntplPos(&c); });
+    run("y acc and dec limit 3000", [&] { auto c = line({400, 300}); c.maxAcc[1] = c.maxDec[1] = 3000; return motion.StartLinearIntplPos(&c); });
+    run("no path speed, y limit 300", [&] { auto c = line({400, 300}); c.profile.velocity = 0; c.maxVelocity[1] = 300; return motion.StartLinearIntplPos(&c); });
+    run("no speed at all", [&] { auto c = line({400, 300}); c.profile.velocity = 0; return motion.StartLinearIntplPos(&c); });
+    run("limit on an axis that stays", [&] { auto c = line({400, 0}); c.maxVelocity[1] = 10; return motion.StartLinearIntplPos(&c); });
+    run("negative limit", [&] { auto c = line({400, 300}); c.maxVelocity[1] = -300; return motion.StartLinearIntplPos(&c); });
+    run("three axes 300, 0, 400", [&] { auto c = line({300, 0, 400}); return motion.StartLinearIntplPos(&c); });
+    run("three axes 400, 300, 1200", [&] { auto c = line({400, 300, 1200}); return motion.StartLinearIntplPos(&c); });
+
+    std::cout << " calculation mode is taken from axis[0]\n";
+    auto mode = [&](int axis, Config::LinearIntplProfileCalcMode::T value) {
+        Config::MotionParam p;
+        check(s.core.config->GetMotionParam(axis, &p), "GetMotionParam"); p.linearIntplProfileCalcMode = value; check(s.core.config->SetMotionParam(axis, &p), "SetMotionParam");
+    };
+    using Mode = Config::LinearIntplProfileCalcMode;
+    auto both = [&] { auto c = line({400, 300}); for (int i = 0; i < 2; ++i) { c.maxVelocity[i] = i ? 300 : 1000; c.maxAcc[i] = c.maxDec[i] = 10000; } return motion.StartLinearIntplPos(&c); };
+    run("AxisLimit", both);
+    mode(1, Mode::MatchFarthestAxis); run("farthest on axis 1 only", both); mode(1, Mode::AxisLimit);
+    mode(0, Mode::MatchFarthestAxis); run("farthest on axis 0", both); run("farthest, no axis values", [&] { auto c = line({400, 300}); return motion.StartLinearIntplPos(&c); });
+    mode(0, Mode::MatchSlowestAxis); run("slowest on axis 0", both); mode(0, Mode::AxisLimit);
+
+    std::cout << " follower shapes\n";
+    auto shapes = s.create("line-shapes.csv"); shapes << header;
+    for (double smooth : {0., .5, 1.}) run("smooth " + std::to_string(smooth).substr(0, 3), [&] { auto c = pair(400, 300, smooth); return adv.StartCoordinatedPos(&c); }, &shapes);
+    for (double acc : {1000., 8000., 20000.}) run("acc " + std::to_string(int(acc)), [&] { auto c = ratio({300}, acc, 0); return adv.StartCoordinatedPos(&c); }, &shapes);
+    for (double jerk : {.5, 1.}) run("acc 8000 jerk " + std::to_string(jerk).substr(0, 3), [&] { auto c = ratio({300}, 8000, jerk); return adv.StartCoordinatedPos(&c); }, &shapes);
+    run("three followers", [&] { auto c = ratio({300, 100, -50}, 8000, 0); return adv.StartCoordinatedPos(&c); });
+    run("two pairs", [&] { AdvMotion::CoordinatedPosCommand c[] = {pair(400, 300), pair(200, 50)}; c[1].posCommand.axis = 2; c[1].axis2 = 3; return adv.StartCoordinatedPos(2, c); });
+    run("short leader, long follower", [&] { auto c = pair(10, 300); return adv.StartCoordinatedPos(&c); });
+    run("leader stays", [&] { auto c = pair(0, 300); return adv.StartCoordinatedPos(&c); });
+    run("follower stays", [&] { auto c = pair(400, 0); return adv.StartCoordinatedPos(&c); });
+    run("smooth 1.5", [&] { auto c = pair(400, 300, 1.5); return adv.StartCoordinatedPos(&c); });
+    run("smooth -0.5", [&] { auto c = pair(400, 300, -.5); return adv.StartCoordinatedPos(&c); });
+    run("jerk 1.5", [&] { auto c = ratio({300}, 8000, 1.5); return adv.StartCoordinatedPos(&c); });
+    run("follower acc 0", [&] { auto c = ratio({300}, 0, 0); return adv.StartCoordinatedPos(&c); });
+    run("no followers", [&] { auto c = ratio({}, 8000, 0); return adv.StartCoordinatedPos(&c); });
+
+    std::cout << " rejected commands\n";
+    run("linear, 0 axes", [&] { auto c = line({}); return motion.StartLinearIntplPos(&c); });
+    run("linear, 1 axis", [&] { auto c = line({400}); return motion.StartLinearIntplPos(&c); });
+    run("linear, same axis twice", [&] { auto c = line({400, 300}); c.axis[1] = 0; return motion.StartLinearIntplPos(&c); });
+    run("linear, no distance", [&] { auto c = line({0, 0}); return motion.StartLinearIntplPos(&c); });
+    run("coordinated, same axis twice", [&] { auto c = pair(400, 300); c.axis2 = 0; return adv.StartCoordinatedPos(&c); });
+    for (int moving : {0, 1}) {
+        s.home(); s.move(moving, 1000); pause(200);
+        auto l = line({400, 300}); auto c = pair(400, 300);
+        show("axis " + std::to_string(moving) + " moving: linear", motion.StartLinearIntplPos(&l));
+        show("axis " + std::to_string(moving) + " moving: coordinated", adv.StartCoordinatedPos(&c));
+    }
+    s.home(); check(s.core.axisControl->SetServoOn(1, false, timeout_ms), "SetServoOn"); pause(50);
+    { auto l = line({400, 300}); auto c = pair(400, 300); show("axis 1 servo off: linear", motion.StartLinearIntplPos(&l)); show("axis 1 servo off: coordinated", adv.StartCoordinatedPos(&c)); }
+    check(s.core.axisControl->SetServoOn(1, true, timeout_ms), "SetServoOn"); s.until("servo on", [&] { return s.axis(1).servoOn; });
+
+    std::cout << " while moving\n";
+    auto states = [&](const std::string& when) { const auto x = s.axis(0), y = s.axis(1); std::cout << "    " << when << ": states " << x.opState << '/' << y.opState << " detail " << x.detailOpState << '/' << y.detailOpState << " at " << x.posCmd << ", " << y.posCmd << '\n'; };
+    auto stops = s.create("line-stops.csv"); stops << header;
+    using Action = std::function<int()>;
+    std::vector<std::pair<std::string, Action>> actions = {
+        {"Stop(0)", [&] { return motion.Stop(0); }}, {"Stop(1)", [&] { return motion.Stop(1); }},
+        {"OverridePos(0: 600)", [&] { auto c = s.to(0, 600); return motion.OverridePos(&c); }}, {"OverridePos(1: 500)", [&] { auto c = s.to(1, 500); return motion.OverridePos(&c); }},
+        {"OverrideVel(0: 300)", [&] { auto c = s.to(0, 400, 300); return motion.OverrideVel(&c); }},
+        {"SetServoOn(0: off)", [&] { return s.core.axisControl->SetServoOn(0, false); }}, {"SetServoOn(1: off)", [&] { return s.core.axisControl->SetServoOn(1, false); }}};
+    for (bool coordinated : {true, false}) for (auto& [name, action] : actions) {
+        run((coordinated ? "coordinated " : "linear ") + name, [&] { auto c = pair(400, 300); auto l = line({400, 300}); return coordinated ? adv.StartCoordinatedPos(&c) : motion.StartLinearIntplPos(&l); }, &stops,
+            [&, &action = action] { s.until("x 150", [&] { return s.axis(0).posCmd >= 150; }); states("before"); show("  action", action()); pause(5); states("after"); });
+        for (int i = 0; i < 2; ++i) if (!s.axis(i).servoOn) check(s.core.axisControl->SetServoOn(i, true, timeout_ms), "SetServoOn");
+        s.until("servo on", [&] { return s.axis(0).servoOn && s.axis(1).servoOn; });
+    }
+    for (bool coordinated : {true, false}) for (int paused : {0, 1}) {
+        run((coordinated ? "coordinated Pause " : "linear Pause ") + std::to_string(paused), [&] { auto c = pair(400, 300); auto l = line({400, 300}); return coordinated ? adv.StartCoordinatedPos(&c) : motion.StartLinearIntplPos(&l); }, nullptr,
+            [&] { s.until("x 150", [&] { return s.axis(0).posCmd >= 150; }); show("  Pause", motion.Pause(paused)); pause(200); states("paused"); show("  Resume", motion.Resume(paused)); if (s.axis(0).opState == OperationState::Stop || s.axis(1).opState == OperationState::Stop) states("still stopped"); });
+    }
+
+    std::cout << " Clear and triggers\n";
+    auto c = line({400, 300}); c.maxVelocity[1] = 300; c.SetTrigger(Trigger(2, TriggerType::RemainingTime, 0)); c.Clear();
+    std::cout << "  after Clear: trigger " << c.HasTrigger() << ", axes " << c.axisCount << ", y target " << c.target[1] << ", y limit " << c.maxVelocity[1] << '\n';
+    run("linear after axis 2", [&] {
+        s.move(2, 300);
+        auto l = line({400, 300}); l.SetTrigger(Trigger(2, TriggerType::CompletedTime, 100));
+        return motion.StartLinearIntplPos(&l); });
+    s.home();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -754,6 +911,7 @@ int main(int argc, char** argv) {
             else if (mode == "flow") flow(s);
             else if (mode == "watch") watch(s);
             else if (mode == "dynamic") dynamic(s);
+            else if (mode == "linear") linear(s);
             else throw std::runtime_error("Unknown mode: " + mode);
         }
     } catch (const std::exception& error) {
