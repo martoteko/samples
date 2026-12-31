@@ -7,5 +7,5 @@ out=${2:-$here/build}
 [ -f "$sdk/include/WMX3Api.h" ] || { echo "WMX3 not found: $sdk" >&2; exit 1; }
 mkdir -p "$out"
 g++ -std=c++17 -O1 -Wall -I"$sdk/include" "$here/guides.cpp" -L"$sdk/lib" \
-    -llogapi -lsimuapi -lioapi -lcoremotionapi -lwmx3api -limdll \
+    -llogapi -lsimuapi -lioapi -ladvancedmotionapi -lcoremotionapi -lwmx3api -limdll \
     -pthread -ldl -lrt -Wl,-rpath,"$sdk/lib" -o "$out/guides"

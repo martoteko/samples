@@ -2,11 +2,13 @@
 // Usage: guides <WMX3 directory> <new output directory> <mode> [mode ...]
 #include "contact.hpp"
 
+#include <AdvancedMotionApi.h>
 #include <CoreMotionApi.h>
 #include <LogApi.h>
 #include <WMX3Api.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -981,6 +983,8 @@ void press(Session& s) {
     });
 }
 
+
+#include "predict.hpp"
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1000,6 +1004,7 @@ int main(int argc, char** argv) {
             else if (mode == "torque") torque(s);
             else if (mode == "switch") switching(s);
             else if (mode == "press") press(s);
+            else if (mode == "predict") predict(s);
             else throw std::runtime_error("Unknown mode: " + mode);
         }
     } catch (const std::exception& error) {

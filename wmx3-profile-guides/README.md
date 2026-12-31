@@ -1,22 +1,24 @@
 # Motion profile guides
 
-This program records the measurements behind six WMX3 feature guides:
+This program records the measurements behind seven WMX3 feature guides:
 [jerk-limited and Advanced-S](https://teko.tokyo/en/wmx3/features/jerk-profiles/),
 [two-velocity, constant deceleration, and moving average](https://teko.tokyo/en/wmx3/features/two-velocity-and-moving-average/),
 [changing a move and superimposing](https://teko.tokyo/en/wmx3/features/change-while-moving/),
 [velocity control](https://teko.tokyo/en/wmx3/features/velocity-control/),
-[torque control and limits](https://teko.tokyo/en/wmx3/features/torque-control/), and
-[switching control modes](https://teko.tokyo/en/wmx3/features/control-mode-switching/).
+[torque control and limits](https://teko.tokyo/en/wmx3/features/torque-control/),
+[switching control modes](https://teko.tokyo/en/wmx3/features/control-mode-switching/), and
+[predicting a move](https://teko.tokyo/en/wmx3/features/motion-preview/).
 
 Tested with WMX3 3.7.0.0 on Linux x86_64 (Ubuntu 24.04 virtual machine, 1 ms
 communication cycle). Use a dedicated Simulation instance: the program turns
-on and moves axis 0, and `superimpose`, `velocity`, and `torque` also use axis 1. The `segments` mode
+on and moves axis 0, and `superimpose`, `velocity`, and `torque` also use axis 1.
+`predict` turns on and moves axes 0 to 2. The `segments` mode
 changes the moving average setting of axis 0, and `change` changes its overtravel
 setting. `velocity` changes the quick stop deceleration and the maximum torque limit,
 and `torque` changes the torque limits and the maximum motor speed. They restore
 these settings, except that `torque` writes the default values instead of the
 previous ones. `switch` and `press` leave the closed loop parameters and the gear
-ratio of axis 0 changed until the engine exits. All modes but `jerk` switch an axis to velocity or torque mode for
+ratio of axis 0 changed until the engine exits. All modes but `jerk` and `predict` switch an axis to velocity or torque mode for
 some cases and return it to position mode.
 
 ## Build and run
@@ -28,7 +30,7 @@ some cases and return it to position mode.
 
 The second argument is a new directory for the CSV files. `jerk` takes about
 100 seconds, `segments` about 60, `change` about 45, `superimpose` about 25,
-`velocity` about 40, `torque` and `press` about 20, and `switch` about 30. Let the previous engine exit before the next run.
+`velocity` about 40, `torque` and `press` about 20, `predict` about 15, and `switch` about 30. Let the previous engine exit before the next run.
 
 | Mode | What it records |
 | --- | --- |
@@ -40,6 +42,7 @@ The second argument is a new directory for the CSV files. `jerk` takes about
 | `torque` | Torque commands with a ramp rate or a ramp time, commands on the way, the torque limits and the maximum motor speed of the axis, and calls for two axes |
 | `switch` | Every function that switches between position, velocity, torque, and closed loop control, with and without a trigger and from the wrong state |
 | `press` | An axis that approaches, presses on, and leaves a modeled workpiece, compared with positioning alone and with a contact trigger set too early |
+| `predict` | The answers of every `Simulate` function for one axis, a line, and 2D and 3D paths, compared with the same commands on the engine |
 
 `press` needs the motor model in `contact.hpp`, which exchanges commands and
 feedback of axis 0 through I/O. While the engine is stopped, put
