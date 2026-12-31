@@ -13,6 +13,7 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -98,15 +99,15 @@ struct Session {
     }
 };
 
-struct Row { double pos, vel; };
+struct Row { double pos, vel, trq; };
 
-// Command position and velocity of axis 0 on every cycle, from the cycle before the start.
-std::vector<Row> record(Session& s, const std::function<int()>& start, int& code, const std::function<void()>& during = {}) {
+// Command position, velocity, and torque of axis 0 on every cycle.
+std::vector<Row> capture(Session& s, const std::function<int()>& start, int& code, const std::function<void()>& during = {}) {
     s.home();
     CoreMotionLogInput in;
     in.axisSelection.axisCount = 1;
     in.axisSelection.axis[0] = 0;
-    in.axisOptions.commandPos = in.axisOptions.commandVelocity = true;
+    in.axisOptions.commandPos = in.axisOptions.commandVelocity = in.axisOptions.commandTrq = true;
     check(settled([&] { return s.log.OpenMemoryLogBuffer(0); }), "OpenMemoryLogBuffer");
     MemoryLogOptions options;
     options.bufferExpandFactor = 5;
@@ -125,9 +126,15 @@ std::vector<Row> record(Session& s, const std::function<int()>& start, int& code
     do {
         check(settled([&] { return s.log.GetMemoryLogData(0, list, 1); }), "GetMemoryLogData");
         if (data->overflowFlag) throw std::runtime_error("The memory log overflowed");
-        for (unsigned i = 0; i < data->count; ++i) rows.push_back({data->axisData[i][0].commandPos, data->axisData[i][0].commandVelocity});
+        for (unsigned i = 0; i < data->count; ++i) rows.push_back({data->axisData[i][0].commandPos, data->axisData[i][0].commandVelocity, data->axisData[i][0].commandTrq});
     } while (data->count);
     check(settled([&] { return s.log.CloseMemoryLogBuffer(0); }), "CloseMemoryLogBuffer");
+    return rows;
+}
+
+// The same, from the cycle before the axis starts to the cycle after it stops.
+std::vector<Row> record(Session& s, const std::function<int()>& start, int& code, const std::function<void()>& during = {}) {
+    const auto rows = capture(s, start, code, during);
     size_t first = 0, last = rows.size();
     while (first + 1 < rows.size() && rows[first + 1].vel == 0) ++first;
     while (last > first + 1 && rows[last - 1].vel == 0) --last;
@@ -641,6 +648,116 @@ void velocity(Session& s) {
     s.home();
 }
 
+// Torque commands, their ramps, and the limits of the axis. Simulated axes have no load, so only the commands are recorded.
+void torque(Session& s) {
+    using Command = Torque::TrqCommand;
+    std::cout << "torque\n";
+    auto& t = *s.core.torque;
+    auto& config = *s.core.config;
+    auto trace = s.create("torque-trace.csv"), table = s.create("torque-summary.csv");
+    trace << "case,ms,torque\n";
+    table << "case,start_code,later_code,torque_changes_as_ms_value\n";
+    auto pause = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    auto run = [&](const std::string& name, Command c, const std::function<int()>& during, bool save = false) {
+        int code, later = 0;
+        auto rows = capture(s, [&] { s.mode(AxisCommandMode::Torque); return t.StartTrq(&c); }, code, [&] { later = during(); t.StopTrq(0); });
+        s.mode(AxisCommandMode::Position);
+        size_t first = 0;
+        while (first + 1 < rows.size() && rows[first + 1].trq == 0) ++first;
+        rows.erase(rows.begin(), rows.begin() + first);
+        std::string corners;
+        for (size_t i = 0; i < rows.size(); ++i) {
+            if (save) trace << name << ',' << i << ',' << rows[i].trq << '\n';
+            // Report where the slope changes.
+            if (i > 0 && i + 1 < rows.size() && std::abs(rows[i + 1].trq - 2 * rows[i].trq + rows[i - 1].trq) > 0.02) {
+                std::ostringstream text; text << i << ':' << rows[i].trq << ' '; corners += text.str();
+            }
+        }
+        std::cout << "  " << std::left << std::setw(26) << name << " -> " << code << '/' << later << "  " << corners << '\n';
+        table << name << ',' << code << ',' << later << ',' << corners << '\n';
+    };
+    auto next = [&](Command c) { return t.StartTrq(&c); };
+    auto change = [&](const std::string& name, Command c) { run(name, Command(0, 10), [&] { pause(200); const int code = next(c); pause(1000); return code; }, true); };
+    std::cout << " from 10 % to another torque\n";
+    change("No ramp", Command(0, 30));
+    change("Ramp rate 50", Command(0, 30).SetRampRate(50));
+    change("Ramp time 0.4", Command(0, 30).SetRampTime(0.4));
+    change("No ramp to 50", Command(0, 50));
+    change("Ramp rate 50 to 50", Command(0, 50).SetRampRate(50));
+    change("Ramp time 0.4 to 50", Command(0, 50).SetRampTime(0.4));
+    change("Ramp rate 50 to -10", Command(0, -10).SetRampRate(50));
+    run("Ramp then no ramp", Command(0, 30).SetRampRate(50), [&] { pause(300); const int code = next(Command(0, 20)); pause(200); return code; });
+    run("New ramp on the way", Command(0, 30).SetRampRate(50), [&] { pause(300); const int code = next(Command(0, 0).SetRampTime(0.2)); pause(300); return code; });
+    run("StopTrq", Command(0, 30), [&] { pause(300); return 0; }, true);
+    run("Ramp to 0 then StopTrq", Command(0, 30), [&] { pause(300); const int code = next(Command(0, 0).SetRampRate(50)); pause(700); return code; }, true);
+    run("12.34 %", Command(0, 12.34), [&] { pause(50); return 0; });
+    for (double x : {300., 301., 400., 1000., 5000., -400.}) run("Torque " + std::to_string(int(x)), Command(0, x), [&] { pause(50); return 0; });
+    for (double x : {0., -1.}) { run("Rate " + std::to_string(int(x)), Command(0, 30).SetRampRate(x), [&] { pause(100); return 0; }); run("Time " + std::to_string(int(x)), Command(0, 30).SetRampTime(x), [&] { pause(100); return 0; }); }
+
+    std::cout << " limits\n";
+    auto number = [&](int (Config::*get)(int, double*)) { double x = -1; check((config.*get)(0, &x), "get"); return x; };
+    double numerator, denominator, rate, threshold; bool enabled;
+    auto show = [&](const std::string& what) {
+        pause(20);
+        check(config.GetMaxMotorSpeedUnit(0, &numerator, &denominator), "GetMaxMotorSpeedUnit");
+        check(config.GetMaxTrqLimitRampRate(0, &rate, &threshold), "GetMaxTrqLimitRampRate");
+        check(config.GetMaxTrqLimitRampEnable(0, &enabled), "GetMaxTrqLimitRampEnable");
+        std::cout << "  " << what << ": max " << number(&Config::GetMaxTrqLimit) << ", positive " << number(&Config::GetPositiveTrqLimit) << ", negative " << number(&Config::GetNegativeTrqLimit)
+                  << ", speed " << number(&Config::GetMaxMotorSpeed) << " x " << numerator << '/' << denominator << ", ramp " << enabled << ' ' << rate << ' ' << threshold << '\n';
+    };
+    const auto a = s.axis().axisSupportedFunction;
+    std::cout << "  supported: torque command " << a.trqCommandSupport << ", feedback " << a.trqFeedbackSupport << ", max " << a.maxTrqLimitSupport << ", positive " << a.positiveTrqLimitSupport << ", negative " << a.negativeTrqLimitSupport << ", speed " << a.maxMotorSpeedSupport << '\n';
+    show("at the start");
+    std::cout << "  codes " << config.SetPositiveTrqLimit(0, 100) << ' ' << config.SetNegativeTrqLimit(0, 30) << ' ' << config.SetMaxMotorSpeed(0, 1500) << ' ' << config.SetMaxMotorSpeedUnit(0, 131072, 60) << ' ' << config.SetMaxTrqLimitRampEnable(0, true) << ' ' << config.SetMaxTrqLimitRampRate(0, 100, 5) << '\n';
+    show("after setting");
+    std::cout << "  SetMaxTrqLimitRampRate(200) " << config.SetMaxTrqLimitRampRate(0, 200) << '\n';
+    show("without a threshold");
+    std::cout << "  out of range: " << config.SetPositiveTrqLimit(0, -1) << ' ' << config.SetNegativeTrqLimit(0, -30) << ' ' << config.SetMaxMotorSpeed(0, -1) << ' ' << config.SetMaxMotorSpeedUnit(0, 1, 0) << ' ' << config.SetMaxMotorSpeed(0, 2e9) << ' ' << config.SetMaxTrqLimitRampRate(0, -1) << '\n';
+    show("still");
+    check(config.SetMaxTrqLimit(0, 20), "SetMaxTrqLimit"); check(config.SetPositiveTrqLimit(0, 20), "SetPositiveTrqLimit"); pause(20);
+    run("Torque 50 with limit 20", Command(0, 50), [&] { pause(50); std::cout << "  [torqueCmd " << s.axis().torqueCmd << ", actualTorque " << s.axis().actualTorque << ", actualVelocity " << s.axis().actualVelocity << "]\n"; return 0; });
+    check(config.SetMaxMotorSpeedUnit(0, 1, 1), "SetMaxMotorSpeedUnit"); check(config.SetMaxMotorSpeed(0, 3000), "SetMaxMotorSpeed");
+    s.mode(AxisCommandMode::Torque);
+    std::cout << "  mode Torque without a command: opState " << s.axis().opState << ", torqueCmd " << s.axis().torqueCmd << '\n';
+    auto fast = Command(0, 10).SetMaxMotorSpeed(500);
+    check(t.StartTrq(&fast), "StartTrq"); show("StartTrq with SetMaxMotorSpeed(500)");
+    std::cout << "  opState " << s.axis().opState << ", Trq is " << OperationState::Trq << '\n';
+    t.StopTrq(0); pause(5); s.idle(); show("after StopTrq");
+    Command plain(0, 10); t.StartTrq(&plain); show("next StartTrq without it"); t.StopTrq(0); pause(5); s.idle();
+    fast.SetRampTime(0.5); std::cout << "  command: " << fast.HasMaxMotorSpeed() << fast.HasRamp() << ' ' << fast.GetMaxMotorSpeed() << ' ' << fast.GetRamp().value << " type " << fast.GetRamp().type;
+    fast.SetRamp(Ramp::FromRate(50)); std::cout << ", FromRate " << fast.GetRamp().value << " type " << fast.GetRamp().type;
+    fast.SetRamp(Ramp::FromTime(2)); std::cout << ", FromTime " << fast.GetRamp().value << " type " << fast.GetRamp().type;
+    fast.ClearRamp(); std::cout << ", ClearRamp " << fast.HasMaxMotorSpeed() << fast.HasRamp();
+    fast.ClearMaxMotorSpeed(); std::cout << ", ClearMaxMotorSpeed " << fast.HasMaxMotorSpeed() << fast.HasRamp();
+    fast.SetRampTime(1).SetMaxMotorSpeed(5).Clear(); std::cout << ", Clear " << fast.HasMaxMotorSpeed() << fast.HasRamp() << " torque " << fast.torque << '\n';
+    std::cout << "  while Idle StopTrq " << t.StopTrq(0) << '\n';
+    std::cout << "  simulated speed at 50 %, then with a maximum motor speed of 10:";
+    for (double cap : {3000., 10.}) { auto c = Command(0, 50).SetMaxMotorSpeed(cap); t.StartTrq(&c); for (int i = 0; i < 4; ++i) { pause(200); std::cout << ' ' << s.axis().actualVelocity; } t.StopTrq(0); pause(100); std::cout << " after StopTrq " << s.axis().actualVelocity << ';'; s.idle(); }
+    std::cout << '\n';
+    s.mode(AxisCommandMode::Position);
+    std::cout << "  StartTrq in position mode " << t.StartTrq(&plain) << ", StopTrq " << t.StopTrq(0) << '\n';
+    for (int code : {config.SetMaxTrqLimit(0, 300), config.SetPositiveTrqLimit(0, 300), config.SetNegativeTrqLimit(0, 300), config.SetMaxMotorSpeed(0, 3000), config.SetMaxTrqLimitRampEnable(0, false), config.SetMaxTrqLimitRampRate(0, 300)}) check(code, "restore");
+    show("restored");
+
+    std::cout << " two axes\n";
+    check(s.core.axisControl->SetServoOn(1, true, timeout_ms), "SetServoOn");
+    static CoreMotionStatus status;
+    auto both = [&] { check(s.core.GetStatus(&status), "GetStatus"); return status.axesStatus; };
+    s.until("axis 1 on", [&] { return both()[1].servoOn; });
+    auto report = [&](const std::string& what, int code) { pause(30); auto* x = both(); std::cout << "  " << what << ' ' << code << ": torque " << x[0].torqueCmd << ' ' << x[1].torqueCmd << ", opState " << x[0].opState << ' ' << x[1].opState << '\n'; };
+    AxisSelection axes; axes.axisCount = 2; axes.axis[0] = 0; axes.axis[1] = 1;
+    s.mode(AxisCommandMode::Torque);
+    Command pair[] = {{0, 10}, {1, -10}}, reversed[] = {{1, -10}, {0, 10}};
+    report("StartTrq(2), axis 1 in position mode", t.StartTrq(2, pair)); t.StopTrq(0); pause(5); s.idle();
+    report("the other order", t.StartTrq(2, reversed));
+    check(t.StartTrq(&plain), "StartTrq"); report("StartTrq(1)", 0);
+    report("StopTrq(AxisSelection), axis 1 in position mode", t.StopTrq(&axes)); t.StopTrq(0); pause(5); s.idle();
+    check(s.core.axisControl->SetAxisCommandMode(1, AxisCommandMode::Torque), "SetAxisCommandMode"); pause(50);
+    report("StartTrq(2)", t.StartTrq(2, pair)); report("StopTrq(AxisSelection)", t.StopTrq(&axes)); pause(20);
+    check(s.core.axisControl->SetAxisCommandMode(1, AxisCommandMode::Position), "SetAxisCommandMode");
+    s.mode(AxisCommandMode::Position);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -657,6 +774,7 @@ int main(int argc, char** argv) {
             else if (mode == "change") change(s);
             else if (mode == "superimpose") superimpose(s);
             else if (mode == "velocity") velocity(s);
+            else if (mode == "torque") torque(s);
             else throw std::runtime_error("Unknown mode: " + mode);
         }
     } catch (const std::exception& error) {

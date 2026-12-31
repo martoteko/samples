@@ -1,18 +1,21 @@
 # Motion profile guides
 
-This program records the measurements behind four WMX3 feature guides:
+This program records the measurements behind five WMX3 feature guides:
 [jerk-limited and Advanced-S](https://teko.tokyo/en/wmx3/features/jerk-profiles/),
 [two-velocity, constant deceleration, and moving average](https://teko.tokyo/en/wmx3/features/two-velocity-and-moving-average/),
-[changing a move and superimposing](https://teko.tokyo/en/wmx3/features/change-while-moving/), and
-[velocity control](https://teko.tokyo/en/wmx3/features/velocity-control/).
+[changing a move and superimposing](https://teko.tokyo/en/wmx3/features/change-while-moving/),
+[velocity control](https://teko.tokyo/en/wmx3/features/velocity-control/), and
+[torque control and limits](https://teko.tokyo/en/wmx3/features/torque-control/).
 
 Tested with WMX3 3.7.0.0 on Linux x86_64 (Ubuntu 24.04 virtual machine, 1 ms
 communication cycle). Use a dedicated Simulation instance: the program turns
-on and moves axis 0, and `superimpose` and `velocity` also move axis 1. The `segments` mode
+on and moves axis 0, and `superimpose`, `velocity`, and `torque` also use axis 1. The `segments` mode
 changes the moving average setting of axis 0, and `change` changes its overtravel
-setting. `velocity` changes the quick stop deceleration and the maximum torque limit.
-They restore these settings. All modes but `jerk` switch an axis to velocity mode
-for some cases and return it to position mode.
+setting. `velocity` changes the quick stop deceleration and the maximum torque limit,
+and `torque` changes the torque limits and the maximum motor speed. They restore
+these settings, except that `torque` writes the default values instead of the
+previous ones. All modes but `jerk` switch an axis to velocity or torque mode for
+some cases and return it to position mode.
 
 ## Build and run
 
@@ -23,7 +26,7 @@ for some cases and return it to position mode.
 
 The second argument is a new directory for the CSV files. `jerk` takes about
 100 seconds, `segments` about 60, `change` about 45, `superimpose` about 25,
-and `velocity` about 40. Let the previous engine exit before the next run.
+`velocity` about 40, and `torque` about 20. Let the previous engine exit before the next run.
 
 | Mode | What it records |
 | --- | --- |
@@ -32,6 +35,7 @@ and `velocity` about 40. Let the previous engine exit before the next run.
 | `change` | A new target, speed, acceleration, deceleration, jerk, or profile during a move, the three overtravel settings, and the states that accept a change |
 | `superimpose` | A move added to a running one, stopping it, changing the target or speed during it, and one call for two axes |
 | `velocity` | A conveyor that changes speed and reverses, run times with a command on the way, five ways to stop, the maximum torque limit after a run, and calls for two axes |
+| `torque` | Torque commands with a ramp rate or a ramp time, commands on the way, the torque limits and the maximum motor speed of the axis, and calls for two axes |
 
 Each `*-summary.csv` has one row for each case, and each `*-trace.csv` holds the
 recordings shown in the guide. Speed-up recordings are cut at 320 cycles. `total_ms` counts the recorded
@@ -40,4 +44,5 @@ differences of the command velocity between cycles, so a profile that changes
 acceleration at once shows a jerk that depends on the cycle time.
 
 Cases with a command during a move depend on when the application calls it, so
-they shift by a few cycles between runs. The program does not measure vibration.
+they shift by a few cycles between runs. The program does not measure vibration. `torque`
+records the command, not the actual torque.
