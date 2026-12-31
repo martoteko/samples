@@ -1,5 +1,7 @@
 // Observations behind the motion profile guides on teko.tokyo.
 // Usage: guides <WMX3 directory> <new output directory> <mode> [mode ...]
+#include "contact.hpp"
+
 #include <CoreMotionApi.h>
 #include <LogApi.h>
 #include <WMX3Api.h>
@@ -99,7 +101,7 @@ struct Session {
     }
 };
 
-struct Row { double pos, vel, trq; };
+struct Row { double pos, vel, trq, actual_pos, actual_vel, actual_trq; int mode; };
 
 // Command position, velocity, and torque of axis 0 on every cycle.
 std::vector<Row> capture(Session& s, const std::function<int()>& start, int& code, const std::function<void()>& during = {}) {
@@ -108,6 +110,7 @@ std::vector<Row> capture(Session& s, const std::function<int()>& start, int& cod
     in.axisSelection.axisCount = 1;
     in.axisSelection.axis[0] = 0;
     in.axisOptions.commandPos = in.axisOptions.commandVelocity = in.axisOptions.commandTrq = true;
+    in.axisOptions.feedbackPos = in.axisOptions.feedbackVelocity = in.axisOptions.feedbackTrq = in.axisOptions.axisCommandMode = true;
     check(settled([&] { return s.log.OpenMemoryLogBuffer(0); }), "OpenMemoryLogBuffer");
     MemoryLogOptions options;
     options.bufferExpandFactor = 5;
@@ -126,7 +129,10 @@ std::vector<Row> capture(Session& s, const std::function<int()>& start, int& cod
     do {
         check(settled([&] { return s.log.GetMemoryLogData(0, list, 1); }), "GetMemoryLogData");
         if (data->overflowFlag) throw std::runtime_error("The memory log overflowed");
-        for (unsigned i = 0; i < data->count; ++i) rows.push_back({data->axisData[i][0].commandPos, data->axisData[i][0].commandVelocity, data->axisData[i][0].commandTrq});
+        for (unsigned i = 0; i < data->count; ++i) {
+            const auto& a = data->axisData[i][0];
+            rows.push_back({a.commandPos, a.commandVelocity, a.commandTrq, a.feedbackPos, a.feedbackVelocity, a.feedbackTrq, int(a.axisCommandMode)});
+        }
     } while (data->count);
     check(settled([&] { return s.log.CloseMemoryLogBuffer(0); }), "CloseMemoryLogBuffer");
     return rows;
@@ -758,6 +764,223 @@ void torque(Session& s) {
     s.mode(AxisCommandMode::Position);
 }
 
+const char* mode_name(int mode) {
+    return mode == AxisCommandMode::Position ? "Position" : mode == AxisCommandMode::Velocity ? "Velocity" : mode == AxisCommandMode::Torque ? "Torque" : "?";
+}
+void pause(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+// Every function that starts a command of another control mode: what it needs, and the mode and state after it.
+void switching(Session& s) {
+    std::cout << "switch\n";
+    auto& core = s.core;
+    auto table = s.create("switch-summary.csv");
+    table << "case,code,mode_before,mode_after,state_after,velocity_before,velocity_after\n";
+    const auto profile = Profile::SetupTrapezoidal(500, 5000, 5000);
+    const Trigger met(1, TriggerType::AxisIdle, 0);  // Axis 1 is idle, so this has already happened.
+    ClosedLoop::ClosedLoopOptions options;           // The feedback is axis 1 at position 0, so the output stays at the setpoint.
+    options.SetPIDGain(1, 0, 0).SetLimitOutput(2000).SetFeedbackAxisData(1, Config::AxisDataType::Position).SetFeedbackMinimum(-10000).SetFeedbackMaximum(10000).SetRampRate(500);
+
+    // Stops whatever runs and returns to position mode.
+    auto stop = [&] {
+        core.closedLoop->StopClosedLoop(0);
+        if (core.motion->Stop(0) != 0 && core.velocity->Stop(0) != 0) core.torque->StopTrq(0);
+        pause(5);
+        s.mode(AxisCommandMode::Position);
+        core.config->SetGearRatio(0, 1, 1);
+    };
+    auto pos = [&] { Motion::PosCommand c(0, 2000, profile); check(core.motion->StartPos(&c), "StartPos"); pause(300); };
+    auto vel = [&] { s.mode(AxisCommandMode::Velocity); Velocity::VelCommand c(0, profile); check(core.velocity->StartVel(&c), "StartVel"); pause(300); };
+    auto trq = [&] { s.mode(AxisCommandMode::Torque); Torque::TrqCommand c(0, 10); check(core.torque->StartTrq(&c), "StartTrq"); pause(300); };
+    auto loop = [&](AxisCommandMode::T mode, double setpoint) {
+        return [&, mode, setpoint] { s.mode(mode); ClosedLoop::ClosedLoopCommand c(0, setpoint); c.SetOptions(options); check(core.closedLoop->StartClosedLoop(&c), "StartClosedLoop"); pause(500); };
+    };
+    auto idle_in = [&](AxisCommandMode::T mode) { return [&, mode] { s.mode(mode); }; };
+
+    auto to_pos = [&](auto function, double target) { return [&, function, target](const Trigger* t) { Motion::PosCommand c(0, target, profile); if (t) c.SetTrigger(*t); return ((*core.motion).*function)(&c, nullptr); }; };
+    auto to_vel = [&](auto function) { return [&, function](const Trigger* t) { Velocity::VelCommand c(0, Profile::SetupTrapezoidal(200, 5000, 5000)); if (t) c.SetTrigger(*t); return ((*core.velocity).*function)(&c, nullptr); }; };
+    auto to_trq = [&](auto function) { return [&, function](const Trigger* t) { Torque::TrqCommand c(0, 20); if (t) c.SetTrigger(*t); return ((*core.torque).*function)(&c, nullptr); }; };
+    auto to_loop = [&](auto function) { return [&, function](const Trigger* t) { ClosedLoop::ClosedLoopCommand c(0, 20); c.SetOptions(options); if (t) c.SetTrigger(*t); return ((*core.closedLoop).*function)(&c, nullptr); }; };
+    using P = int (Motion::*)(Motion::PosCommand*, TriggerEvents*);
+    using V = int (Velocity::*)(Velocity::VelCommand*, TriggerEvents*);
+    using T = int (Torque::*)(Torque::TrqCommand*, TriggerEvents*);
+    using C = int (ClosedLoop::*)(ClosedLoop::ClosedLoopCommand*, TriggerEvents*);
+
+    auto test = [&](const std::string& name, const std::function<void()>& prepare, const std::function<int(const Trigger*)>& call, const Trigger* trigger) {
+        s.home();
+        prepare();
+        const auto a = s.axis();
+        const int code = call(trigger);
+        pause(100);
+        const auto b = s.axis();
+        std::ostringstream text;
+        text << name << (trigger ? "" : " without a trigger") << ',' << code << ',' << mode_name(a.axisCommandMode) << ',' << mode_name(b.axisCommandMode) << ',' << int(b.opState) << ',' << a.velocityCmd << ',' << b.velocityCmd;
+        std::cout << "  " << text.str() << '\n';
+        table << text.str() << '\n';
+        stop();
+    };
+    for (const Trigger* t : {&met, static_cast<const Trigger*>(nullptr)}) {
+        test("StartPosToVel", pos, to_vel(V(&Velocity::StartPosToVel)), t);
+        test("StartPosToTrq", pos, to_trq(T(&Torque::StartPosToTrq)), t);
+        test("StartVelToPos", vel, to_pos(P(&Motion::StartVelToPos), 1000), t);
+        test("StartVelToMov", vel, to_pos(P(&Motion::StartVelToMov), 300), t);
+        test("StartVelToTrq", vel, to_trq(T(&Torque::StartVelToTrq)), t);
+        test("StartTrqToPos", trq, to_pos(P(&Motion::StartTrqToPos), 1000), t);
+        test("StartTrqToMov", trq, to_pos(P(&Motion::StartTrqToMov), 300), t);
+        test("StartTrqToVel", trq, to_vel(V(&Velocity::StartTrqToVel)), t);
+        test("StartVelToClosedLoop", vel, to_loop(C(&ClosedLoop::StartVelToClosedLoop)), t);
+        test("StartTrqToClosedLoop", trq, to_loop(C(&ClosedLoop::StartTrqToClosedLoop)), t);
+        test("StartClosedLoopToPos", loop(AxisCommandMode::Position, 100), to_pos(P(&Motion::StartClosedLoopToPos), 300), t);
+        test("StartClosedLoopToMov", loop(AxisCommandMode::Position, 100), to_pos(P(&Motion::StartClosedLoopToMov), 300), t);
+        test("StartClosedLoopToVel", loop(AxisCommandMode::Velocity, 100), to_vel(V(&Velocity::StartClosedLoopToVel)), t);
+        test("StartClosedLoopToTrq", loop(AxisCommandMode::Torque, 10), to_trq(T(&Torque::StartClosedLoopToTrq)), t);
+    }
+    std::cout << " from another state\n";
+    test("StartPosToTrq from Idle", idle_in(AxisCommandMode::Position), to_trq(T(&Torque::StartPosToTrq)), &met);
+    test("StartVelToPos from Idle", idle_in(AxisCommandMode::Velocity), to_pos(P(&Motion::StartVelToPos), 100), &met);
+    test("StartTrqToPos from Idle", idle_in(AxisCommandMode::Torque), to_pos(P(&Motion::StartTrqToPos), 100), &met);
+    test("StartPosToTrq in velocity mode", vel, to_trq(T(&Torque::StartPosToTrq)), &met);
+    test("StartVelToTrq in position mode", pos, to_trq(T(&Torque::StartVelToTrq)), &met);
+    test("StartTrqToPos in velocity mode", vel, to_pos(P(&Motion::StartTrqToPos), 1000), &met);
+    test("StartVelToClosedLoop in position mode", pos, to_loop(C(&ClosedLoop::StartVelToClosedLoop)), &met);
+    test("StartClosedLoop while moving", pos, to_loop(C(&ClosedLoop::StartClosedLoop)), nullptr);
+    test("StartClosedLoopToPos in velocity mode", loop(AxisCommandMode::Velocity, 100), to_pos(P(&Motion::StartClosedLoopToPos), 300), nullptr);
+    test("StartClosedLoopToTrq in position mode", loop(AxisCommandMode::Position, 100), to_trq(T(&Torque::StartClosedLoopToTrq)), nullptr);
+    test("StartTrq in position mode", pos, to_trq(T(&Torque::StartTrq)), nullptr);
+    test("SetAxisCommandMode while moving", pos, [&](const Trigger*) { return core.axisControl->SetAxisCommandMode(0, AxisCommandMode::Torque); }, nullptr);
+
+    std::cout << " waiting for the trigger\n";
+    const Trigger far(0, TriggerType::CompletedDistance, 1500);
+    test("StartPosToTrq waiting, then Stop", pos, [&](const Trigger* t) { const int code = to_trq(T(&Torque::StartPosToTrq))(t); pause(20); std::cout << "  waiting: mode " << mode_name(s.axis().axisCommandMode) << ", state " << int(s.axis().opState) << ", velocity " << s.axis().velocityCmd << ", Stop " << core.motion->Stop(0) << '\n'; pause(200); return code; }, &far);
+    test("StartClosedLoopToTrq with an unmet trigger", loop(AxisCommandMode::Torque, 10), [&](const Trigger* t) { const int code = to_trq(T(&Torque::StartClosedLoopToTrq))(t); pause(20); std::cout << "  torque " << s.axis().torqueCmd << '\n'; return code; }, &far);
+    const Trigger same(0, TriggerType::SameTimeCompletion, 0);
+    test("StartPosToTrq with SameTimeCompletion", pos, to_trq(T(&Torque::StartPosToTrq)), &same);
+
+    std::cout << " command velocity on each cycle around the change to a closed loop with the setpoint 20\n";
+    for (double offset : {0., 500.}) {
+        int code;
+        const auto rows = capture(s, [&] { return 0; }, code, [&] {
+            vel();
+            auto o = options;
+            o.SetControlOutputOffset(offset);
+            ClosedLoop::ClosedLoopCommand c(0, 20);
+            c.SetOptions(o).SetTrigger(met);
+            check(core.closedLoop->StartVelToClosedLoop(&c), "StartVelToClosedLoop");
+            pause(100);
+            core.closedLoop->StopClosedLoop(0);
+        });
+        size_t i = 1;
+        while (i + 1 < rows.size() && !(rows[i].vel == 500 && rows[i + 1].vel != 500)) ++i;
+        std::cout << "  output offset " << offset << ':';
+        for (size_t n = i; n < std::min(rows.size(), i + 6); ++n) std::cout << ' ' << rows[n].vel;
+        std::cout << '\n';
+        s.mode(AxisCommandMode::Position);
+    }
+    options.SetControlOutputOffset(0);
+    s.mode(AxisCommandMode::Velocity);
+    ClosedLoop::ClosedLoopCommand reset(0, 0);
+    reset.SetOptions(options);
+    check(core.closedLoop->StartClosedLoop(&reset), "StartClosedLoop");
+    pause(20);
+    stop();
+}
+
+// Approach, press, and retract with the workpiece of contact.hpp.
+void press(Session& s) {
+    std::cout << "press\n";
+    auto& core = s.core;
+    check(core.config->SetGearRatio(0, Contact::pulses, 1), "SetGearRatio");
+    pause(30);
+    Contact contact(s.api, core);
+    pause(50);
+    if (std::abs(s.axis().actualPos) > 1000) throw std::runtime_error("Axis 0 did not start near 0");
+    contact.surface = 50 + s.axis().actualPos;  // A test press shows whether the platform is connected to the model.
+    auto trace = s.create("press-trace.csv"), table = s.create("press-summary.csv");
+    trace << "case,ms,mode,command_pos,actual_pos,actual_velocity,actual_torque\n";
+    table << "case,ms_total,touch_velocity,hold_torque,peak_torque,hold_position,switches_as_ms_mode_position_velocity\n";
+    const auto fast = Profile::SetupTrapezoidal(500, 5000, 5000);
+    const Trigger now(1, TriggerType::AxisIdle, 0);
+    TriggerEvents touch;
+    touch.numEvents = 1;
+    touch.event[0].inputFunction = TriggerEventInputFunction::GreaterTrq;
+    touch.event[0].input.greaterTrq.axis = 0;
+    touch.event[0].input.greaterTrq.invert = touch.event[0].input.greaterTrq.enableUnsigned = false;
+    touch.event[0].input.greaterTrq.trq = 5;
+    touch.event[0].outputFunction = TriggerEventOutputFunction::TriggerMotion;
+    std::vector<int> codes;
+    auto call = [&](int code) { codes.push_back(code); };
+    auto report = [&](const std::string& name, double surface, const std::function<void()>& run) {
+        for (int attempt = 0; ; ++attempt) {
+            contact.surface = 1e9;
+            codes.clear();
+            int code;
+            s.home();
+            contact.surface = surface;
+            contact.gap();
+            auto rows = capture(s, [&] { return 0; }, code, run);
+            const auto gap = contact.gap();
+            contact.surface = 1e9;
+            s.mode(AxisCommandMode::Position);
+            if (gap > 2 && attempt < 5) { std::cout << "  repeating " << name << ": the model fell " << gap - 1 << " cycles behind\n"; continue; }
+            size_t first = 0;
+            while (first + 1 < rows.size() && std::abs(rows[first + 1].actual_vel) < 0.01) ++first;
+            rows.erase(rows.begin(), rows.begin() + first);
+            double peak = 0, hold = 0, place = 0, touch_velocity = 0;
+            std::ostringstream switches;
+            for (size_t i = 0; i < rows.size(); ++i) {
+                const auto& r = rows[i];
+                trace << name << ',' << i << ',' << mode_name(r.mode) << ',' << r.pos << ',' << r.actual_pos << ',' << r.actual_vel << ',' << r.actual_trq << '\n';
+                if (i && r.actual_pos > surface && touch_velocity == 0) touch_velocity = rows[i - 1].actual_vel;
+                if (r.actual_pos > surface - 0.01) { peak = std::max(peak, r.actual_trq); if (std::abs(r.actual_vel) < 0.5 && std::abs(rows[i ? i - 1 : 0].actual_vel) < 0.5) hold = r.actual_trq, place = r.actual_pos; }
+                if (i && r.mode != rows[i - 1].mode) switches << i << ':' << mode_name(r.mode) << '@' << r.actual_pos << '/' << r.actual_vel << " cmd " << rows[i - 1].pos << "->" << r.pos << ' ';
+            }
+            std::cout << "  " << name << ": gap " << gap << ", " << rows.size() << " ms, touched at " << touch_velocity << " mm/s, hold " << hold << " % at " << place << ", peak " << peak << ", " << switches.str() << " codes";
+            for (int c : codes) std::cout << ' ' << c;
+            std::cout << '\n';
+            table << name << ',' << rows.size() << ',' << touch_velocity << ',' << hold << ',' << peak << ',' << place << ',' << switches.str() << '\n';
+            return;
+        }
+    };
+    auto sequence = [&](bool stay) {
+        return [&, stay] {
+            Motion::PosCommand approach(0, 90, fast);
+            call(core.motion->StartPos(&approach));
+            Velocity::VelCommand search(0, Profile::SetupTrapezoidal(20, 5000, 5000));
+            search.SetTrigger(Trigger(0, TriggerType::RemainingDistance, 25));
+            call(core.velocity->StartPosToVel(&search));
+            s.until("search speed", [&] { const auto a = s.axis(); return a.axisCommandMode == AxisCommandMode::Velocity && std::abs(a.actualVelocity - 20) < 1 && std::abs(a.actualTorque) < 2; });
+            Torque::TrqCommand push(0, 20);
+            call(core.torque->StartVelToTrq(&push, &touch));
+            s.until("contact", [&] { return s.axis().axisCommandMode == AxisCommandMode::Torque; });
+            pause(stay ? 400 : 100);
+            Motion::PosCommand back(0, 0, fast);
+            back.SetTrigger(now);
+            call(core.motion->StartTrqToPos(&back));
+            s.until("retract", [&] { return s.axis().axisCommandMode == AxisCommandMode::Position; });
+        };
+    };
+    auto by_position = [&] {
+        Motion::PosCommand c(0, 100.5, fast);
+        call(core.motion->StartPos(&c)); pause(5); s.idle(); pause(400);
+        Motion::PosCommand back(0, 0, fast);
+        call(core.motion->StartPos(&back)); pause(5);
+    };
+    report("Switching", 100, sequence(true));
+    for (double height : {99.7, 100.3}) { std::ostringstream n; n << "Switching at " << height; report(n.str(), height, sequence(true)); }
+    for (double height : {99.7, 100.0, 100.3}) { std::ostringstream n; n << "Position at " << height; report(n.str(), height, by_position); }
+    report("Trigger set before speeding up", 100, [&] {
+        s.mode(AxisCommandMode::Velocity);
+        Velocity::VelCommand search(0, Profile::SetupTrapezoidal(20, 2000, 2000));
+        call(core.velocity->StartVel(&search));
+        Torque::TrqCommand push(0, 20);
+        call(core.torque->StartVelToTrq(&push, &touch));
+        pause(250);
+        Velocity::VelCommand stop(0, Profile::SetupTrapezoidal(0, 5000, 5000));
+        stop.SetTrigger(now);
+        if (s.axis().axisCommandMode == AxisCommandMode::Torque) { call(core.velocity->StartTrqToVel(&stop)); pause(300); }
+        core.velocity->Stop(0);
+    });
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -775,6 +998,8 @@ int main(int argc, char** argv) {
             else if (mode == "superimpose") superimpose(s);
             else if (mode == "velocity") velocity(s);
             else if (mode == "torque") torque(s);
+            else if (mode == "switch") switching(s);
+            else if (mode == "press") press(s);
             else throw std::runtime_error("Unknown mode: " + mode);
         }
     } catch (const std::exception& error) {
