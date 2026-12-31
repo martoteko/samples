@@ -505,6 +505,142 @@ void superimpose(Session& s) {
     s.home();
 }
 
+// A conveyor in velocity mode: run, change the speed, reverse, and stop.
+void velocity(Session& s) {
+    using Command = Velocity::VelCommand;
+    std::cout << "velocity\n";
+    auto& v = *s.core.velocity;
+    const Profile belt = Profile::SetupTrapezoidal(500, 2000, 2000), timed = Profile::SetupTimeAccTrapezoidal(500, 250, 250);
+    auto trace = s.create("velocity-trace.csv"), table = s.create("velocity-summary.csv");
+    trace << std::setprecision(7) << "case,ms,position,velocity\n";
+    table << "case,start_code,later_code,end_position,total_ms,peak_velocity,peak_acceleration,peak_deceleration,ms_of_last_slowdown,distance_of_last_slowdown\n";
+    auto pause = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    auto change = [&](double speed) { Command c; c.axis = 0; c.profile.velocity = speed; return v.OverrideVel(&c); };
+    auto run = [&](const std::string& name, Command c, const std::function<int()>& during, bool save = false) {
+        int code, later = 0;
+        const auto rows = record(s, [&] { s.mode(AxisCommandMode::Velocity); return v.StartVel(&c); }, code, [&] { later = during(); });
+        s.mode(AxisCommandMode::Position);
+        double top = 0, up = 0, down = 0;
+        for (size_t i = 1; i < rows.size(); ++i) {
+            const double x = (std::abs(rows[i].vel) - std::abs(rows[i - 1].vel)) * 1000;
+            top = std::max(top, std::abs(rows[i].vel)); up = std::max(up, x); down = std::max(down, -x);
+            if (save) trace << name << ',' << i << ',' << rows[i].pos << ',' << rows[i].vel << '\n';
+        }
+        size_t last = rows.size() - 1;
+        while (last > 0 && std::abs(rows[last - 1].vel) > std::abs(rows[last].vel)) --last;
+        const double length = double(rows.size() - 1 - last), distance = rows.back().pos - rows[last].pos;
+        std::cout << "  " << std::left << std::setw(34) << name << " -> " << code << '/' << later << std::setprecision(6) << " end " << rows.back().pos << ", total " << rows.size() - 1 << ", v " << top
+                  << ", a " << up << ", d " << down << ", last slowdown " << length << " ms " << distance << '\n';
+        table << name << ',' << code << ',' << later << ',' << rows.back().pos << ',' << rows.size() - 1 << ',' << top << ',' << up << ',' << down << ',' << length << ',' << distance << '\n';
+    };
+    auto stop = [&] { return v.Stop(0); };
+
+    run("Shift", Command(0, belt), [&] {
+        pause(600); int code = change(800);
+        pause(600); code = code ? code : change(-300);
+        pause(1000); return code ? code : stop();
+    }, true);
+    std::cout << " run time\n";
+    run("Run time 1000", Command(0, timed).SetRunTime(1000), [] { return 0; }, true);
+    run("Run time 1000 slow ramps", Command(0, Profile::SetupTimeAccTrapezoidal(500, 500, 500)).SetRunTime(1000), [] { return 0; });
+    run("Run time OverrideVel 800", Command(0, timed).SetRunTime(1000), [&] { pause(750); return change(800); }, true);
+    run("Run time new StartVel", Command(0, timed).SetRunTime(1000), [&] { pause(750); Command c(0, timed); const int code = v.StartVel(&c); pause(1200); stop(); return code; }, true);
+    run("Run time new StartVel and time", Command(0, timed).SetRunTime(1000), [&] { pause(750); auto c = Command(0, timed).SetRunTime(1000); return v.StartVel(&c); });
+    run("Run time Stop", Command(0, timed).SetRunTime(1000), [&] { pause(750); return stop(); });
+    for (double time : {-1., 0.}) run("Run time " + std::to_string(int(time)), Command(0, timed).SetRunTime(time), [] { return 0; });
+    for (auto& [name, profile] : std::vector<std::pair<std::string, Profile>>{{"Trapezoidal", belt}, {"SCurve", Profile::SetupSCurve(500, 2000, 2000)}, {"TimeAccSCurve", Profile::SetupTimeAccSCurve(500, 250, 250)}, {"JerkLimited", Profile::SetupJerkLimited(500, 2000, 2000, 50000, 50000)}})
+        run("Run time " + name, Command(0, profile).SetRunTime(200), [] { return 0; });
+
+    std::cout << " stops from 500\n";
+    Config::MotionParam original;
+    check(s.core.config->GetMotionParam(0, &original), "GetMotionParam");
+    std::cout << "  default quickStopDec " << original.quickStopDec << '\n';
+    auto quick = original;
+    quick.quickStopDec = 10000;
+    check(s.core.config->SetMotionParam(0, &quick), "SetMotionParam");
+    auto brake = [&](const std::string& name, Command c, const std::function<int()>& call) { run(name, c, [&] { pause(500); return call(); }, true); };
+    brake("Stop", Command(0, belt), stop);
+    brake("ExecQuickStop", Command(0, belt), [&] { return v.ExecQuickStop(0); });
+    brake("ExecTimedStop 100", Command(0, belt), [&] { return v.ExecTimedStop(0, 100); });
+    brake("OverrideVel 0", Command(0, belt), [&] { const int code = change(0); pause(500); const auto a = s.axis(); std::cout << "  [at speed " << a.velocityCmd << " opState " << a.opState << ", Velocity is " << OperationState::Velocity << "]\n"; stop(); return code; });
+    brake("Stop with dec 0", Command(0, Profile::SetupTrapezoidal(500, 0, 0)), stop);
+    check(s.core.config->SetMotionParam(0, &original), "SetMotionParam");
+
+    std::cout << " new StartVel or OverrideVel\n";
+    const auto gentle = Profile::SetupTrapezoidal(800, 1000, 1000);
+    run("Change by OverrideVel", Command(0, belt), [&] { pause(500); Command c(0, gentle); const int code = v.OverrideVel(&c); pause(1100); stop(); return code; });
+    run("Change by StartVel", Command(0, belt), [&] { pause(500); Command c(0, gentle); const int code = v.StartVel(&c); pause(1100); stop(); return code; });
+
+    std::cout << " maximum torque limit\n";
+    auto limit = [&] { double value = -1; check(s.core.config->GetMaxTrqLimit(0, &value), "GetMaxTrqLimit"); return value; };
+    const double before = limit();
+    std::cout << "  at the start " << before << ", supported " << s.axis().axisSupportedFunction.maxTrqLimitSupport << '\n';
+    s.mode(AxisCommandMode::Velocity);
+    auto limited = [&](const std::string& name, Command c) { const int code = v.StartVel(&c); pause(100); std::cout << "  " << name << ' ' << code << ": running " << limit(); v.Stop(0); pause(5); s.idle(); std::cout << ", stopped " << limit() << '\n'; };
+    limited("SetMaxTrqLimit(50)", Command(0, belt).SetMaxTrqLimit(50));
+    limited("no limit in the command", Command(0, belt));
+    auto cleared = Command(0, belt).SetMaxTrqLimit(30).SetRunTime(100);
+    std::cout << "  has " << cleared.HasMaxTrqLimit() << cleared.HasRunTime() << ' ' << cleared.GetMaxTrqLimit() << ' ' << cleared.GetRunTime();
+    cleared.ClearMaxTrqLimit(); std::cout << ", ClearMaxTrqLimit " << cleared.HasMaxTrqLimit() << cleared.HasRunTime();
+    cleared.ClearRunTime(); std::cout << ", ClearRunTime " << cleared.HasMaxTrqLimit() << cleared.HasRunTime();
+    cleared.SetMaxTrqLimit(30).SetRunTime(100).Clear(); std::cout << ", Clear " << cleared.HasMaxTrqLimit() << cleared.HasRunTime() << " velocity " << cleared.profile.velocity << '\n';
+    limited("cleared command", cleared);
+    { Command c(0, belt); v.StartVel(&c); pause(100); Command o(0, belt); o.SetMaxTrqLimit(20).SetRunTime(100); const int code = v.OverrideVel(&o); pause(400); std::cout << "  OverrideVel with a limit and run time " << code << ": " << limit() << ", opState " << s.axis().opState << '\n'; v.Stop(0); pause(5); s.idle(); }
+    for (double value : {0., -1., 1000., 1001., 5000.}) limited("SetMaxTrqLimit(" + std::to_string(int(value)) + ")", Command(0, belt).SetMaxTrqLimit(value));
+    s.mode(AxisCommandMode::Position);
+    std::cout << "  back in position mode " << limit() << '\n';
+    check(s.core.config->SetMaxTrqLimit(0, before), "SetMaxTrqLimit");
+    pause(20);
+    std::cout << "  restored " << limit() << '\n';
+
+    std::cout << " states and modes\n";
+    Command belt0(0, belt), belt1(1, belt);
+    auto velocityMode = [&](int axis) { return s.core.axisControl->SetAxisCommandMode(axis, AxisCommandMode::Velocity); };
+    std::cout << "  StartVel in position mode " << v.StartVel(&belt0) << '\n';
+    s.home();
+    for (int i = 0; i < 3; ++i) {
+        const int set = velocityMode(0), start = v.StartVel(&belt0);
+        std::cout << "  mode " << set << " then StartVel at once " << start;
+        pause(300);
+        std::cout << ", mode while moving " << s.core.axisControl->SetAxisCommandMode(0, AxisCommandMode::Position) << '\n';
+        v.Stop(0); pause(5); s.idle();
+        const auto a = s.axis();
+        s.mode(AxisCommandMode::Position); pause(50);
+        const auto b = s.axis();
+        std::cout << "  position before and after leaving velocity mode " << a.posCmd << ' ' << a.actualPos << " / " << b.posCmd << ' ' << b.actualPos << '\n';
+    }
+    s.mode(AxisCommandMode::Velocity);
+    std::cout << "  while Idle: Stop " << v.Stop(0) << ", ExecQuickStop " << v.ExecQuickStop(0) << ", ExecTimedStop " << v.ExecTimedStop(0, 100) << ", OverrideVel " << change(100) << '\n';
+    for (double time : {0., -1.}) std::cout << "  ExecTimedStop(" << time << ") " << v.ExecTimedStop(0, time) << '\n';
+
+    std::cout << " two axes\n";
+    check(s.core.axisControl->SetServoOn(1, true, timeout_ms), "SetServoOn");
+    static CoreMotionStatus status;
+    auto both = [&] { check(s.core.GetStatus(&status), "GetStatus"); return status.axesStatus; };
+    s.until("axis 1 on", [&] { return both()[1].servoOn; });
+    auto show = [&](const std::string& what, int code) { pause(40); auto* a = both(); std::cout << "  " << what << ' ' << code << ": velocity " << a[0].velocityCmd << ' ' << a[1].velocityCmd << '\n'; };
+    auto idle = [&] { s.until("both idle", [&] { auto* a = both(); return a[0].opState == OperationState::Idle && a[1].opState == OperationState::Idle; }); };
+    Command pair[] = {belt0, belt1};
+    int code = v.StartVel(2, pair);
+    pause(300); show("StartVel(2), axis 1 in position mode", code);
+    AxisSelection axes; axes.axisCount = 2; axes.axis[0] = 0; axes.axis[1] = 1;
+    check(v.StartVel(&belt0), "StartVel"); pause(300);
+    code = v.Stop(&axes); pause(300); show("Stop(AxisSelection), axis 1 in position mode", code);
+    idle(); check(velocityMode(1), "SetAxisCommandMode"); pause(50);
+    auto start = [&] { idle(); check(v.StartVel(2, pair), "StartVel(2)"); pause(400); };
+    start();
+    Command speeds[2]; for (int i = 0; i < 2; ++i) { speeds[i].axis = i; speeds[i].profile.velocity = i ? -200 : 200; }
+    code = v.OverrideVel(2, speeds); pause(500); show("OverrideVel(2)", code);
+    code = v.ExecTimedStop(&axes, 100); show("ExecTimedStop(AxisSelection, 100)", code); start();
+    Velocity::TimeCommand times[] = {{0, 100}, {1, 400}};
+    code = v.ExecTimedStop(2, times); show("ExecTimedStop(2, {100, 400}) 40 ms later", code); pause(100); show("  and later", 0); start();
+    code = v.ExecQuickStop(&axes); show("ExecQuickStop(AxisSelection)", code);
+    idle(); check(s.core.axisControl->SetAxisCommandMode(1, AxisCommandMode::Position), "SetAxisCommandMode"); pause(20);
+    { Motion::PosCommand c(1, 0, belt); s.core.motion->StartPos(&c); pause(5); idle(); }
+    s.mode(AxisCommandMode::Position);
+    s.home();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -520,6 +656,7 @@ int main(int argc, char** argv) {
             else if (mode == "segments") segments(s);
             else if (mode == "change") change(s);
             else if (mode == "superimpose") superimpose(s);
+            else if (mode == "velocity") velocity(s);
             else throw std::runtime_error("Unknown mode: " + mode);
         }
     } catch (const std::exception& error) {
