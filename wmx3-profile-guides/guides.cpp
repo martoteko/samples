@@ -1,4 +1,4 @@
-// Observations behind the jerk and Advanced-S profile guide on teko.tokyo.
+// Observations behind the motion profile guides on teko.tokyo.
 // Usage: guides <WMX3 directory> <new output directory> <mode> [mode ...]
 #include <CoreMotionApi.h>
 #include <LogApi.h>
@@ -210,6 +210,122 @@ void jerk(Session& s) {
     s.home();
 }
 
+// Two-velocity, constant deceleration, and moving average profiles.
+void segments(Session& s) {
+    using P = Profile;
+    std::cout << "segments\n";
+    auto trace = s.create("segments-trace.csv");
+    trace << std::setprecision(7);
+    const int all = 1 << 20;
+    trace << "case,ms,position,velocity,acceleration\n";
+    auto table = s.create("segments-summary.csv");
+    table << "case,total_ms,peak_velocity,peak_acceleration,peak_deceleration,largest_acceleration_change,end_position\n";
+    auto observe = [&](const std::string& name, const std::function<int()>& start, int save = 0, const std::function<void()>& during = {}) {
+        int code;
+        const auto rows = record(s, start, code, during);
+        std::cout << "  " << std::left << std::setw(34) << name << " -> " << code;
+        if (code == 0 && rows.size() > 3) {
+            double top = 0, acc = 0, dec = 0, change = 0, before = 0;
+            for (size_t i = 1; i < rows.size(); ++i) {
+                const double a = (rows[i].vel - rows[i - 1].vel) * 1000;
+                top = std::max(top, rows[i].vel); acc = std::max(acc, a); dec = std::max(dec, -a); change = std::max(change, std::abs(a - before)); before = a;
+                if (int(i) <= save) trace << name << ',' << i << ',' << rows[i].pos << ',' << rows[i].vel << ',' << a << '\n';
+            }
+            std::cout << " total " << rows.size() - 1 << ", v " << std::setprecision(7) << top << ", a " << acc << ", d " << dec << ", change " << change << ", end " << rows.back().pos;
+            table << name << ',' << rows.size() - 1 << ',' << top << ',' << acc << ',' << dec << ',' << change << ',' << rows.back().pos << '\n';
+        }
+        std::cout << '\n';
+        return code;
+    };
+    auto move = [&](const std::string& name, const P& profile, double distance = 1000, int save = 0, const std::function<void()>& during = {}) {
+        return observe(name, [&] { Motion::PosCommand c(0, distance, profile); return s.core.motion->StartPos(&c); }, save, during);
+    };
+    const double v = 1000, a = 10000;
+    auto at = [&](double position, const std::function<int()>& call) {
+        return [&s, position, call] {
+            s.until("position", [&] { return s.axis().posCmd >= position; });
+            const int code = call();
+            if (code != 0) std::cout << " [second command " << code << ']';
+        };
+    };
+    std::cout << " two velocities: 300, then 1000\n";
+    for (double d : {1000., 300., 100., 20.}) move("TwoVelocity d " + std::to_string(int(d)), P::SetupTwoVelocityTrapezoidal(300, a, a, v), d, all);
+    move("Trapezoidal 1000", P::SetupTrapezoidal(v, a, a), 1000, all);
+    move("Trapezoidal 300", P::SetupTrapezoidal(300, a, a));
+    move("Speed override at 100", P::SetupTrapezoidal(300, a, a), 1000, all, at(100, [&] {
+        Motion::PosCommand c; c.axis = 0; c.profile.velocity = v; return s.core.motion->OverrideVel(&c); }));
+    move("TwoVelocitySCurve", P::SetupTwoVelocitySCurve(300, a, a, v));
+    move("TwoVelocityJerkRatio 0.5", P::SetupTwoVelocityJerkRatio(300, a, a, .5, .5, v));
+    move("TwoVelocity 500 then 300", P::SetupTwoVelocityTrapezoidal(500, a, a, 300));
+    move("TwoVelocity 300 then 0", P::SetupTwoVelocityTrapezoidal(300, a, a, 0));
+    observe("StartVel TwoVelocity", [&] { Velocity::VelCommand c(0, P::SetupTwoVelocityTrapezoidal(300, a, a, v)); return s.core.velocity->StartVel(&c); });
+    std::cout << " a new target at position 400 while moving at 1000\n";
+    auto second = [&](const std::string& name, double target, const P& profile, int save = 0) {
+        move(name, P::SetupTrapezoidal(v, a, a), 3000, save, at(400, [&, target, profile] { Motion::PosCommand c(0, target, profile); return s.core.motion->StartPos(&c); }));
+    };
+    for (double target : {600., 800., 1200.}) {
+        second("Trapezoidal to " + std::to_string(int(target)), target, P::SetupTrapezoidal(v, a, a), all);
+        second("ConstantDec to " + std::to_string(int(target)), target, P::SetupConstantDec(0, 0), all);
+    }
+    second("ConstantDec to 420", 420, P::SetupConstantDec(0, 0));
+    second("ConstantDec to 800 end 200", 800, P::SetupConstantDec(0, 200));
+    move("ConstantDec from rest 1000 to 0", P::SetupConstantDec(v, 0), 500);
+    move("ConstantDec from rest 0 to 0", P::SetupConstantDec(0, 0), 500, 0, [&] {
+        const auto now = s.axis();
+        std::this_thread::sleep_for(300ms);
+        const auto later = s.axis();
+        std::cout << "  [idle " << (now.opState == OperationState::Idle) << ", position " << now.posCmd << "; after 300 ms idle " << (later.opState == OperationState::Idle) << ", position " << later.posCmd << "]\n";
+        if (later.opState != OperationState::Idle) check(s.core.motion->Stop(0), "Stop");
+    });
+    { P p = P::SetupConstantDec(0, 0); p.velocity = 400; p.acc = p.dec = a; move("ConstantDec from rest base 400", p, 500); }
+    observe("StartVel ConstantDec", [&] { Velocity::VelCommand c(0, P::SetupConstantDec(v, 0)); return s.core.velocity->StartVel(&c); });
+    std::cout << " moving average\n";
+    for (double t : {0., 20., 50., 100., 150., 200.}) move("MAT " + std::to_string(int(t)), P::SetupTrapezoidalMAT(v, a, a, t), 1000, t != 20 && t != 150 ? 320 : 0);
+    move("MAT 20.4", P::SetupTrapezoidalMAT(v, a, a, 20.4));
+    move("MAT 20.6", P::SetupTrapezoidalMAT(v, a, a, 20.6));
+    move("MAT 100 d 20", P::SetupTrapezoidalMAT(v, a, a, 100), 20);
+    move("Trapezoidal d 20", P::SetupTrapezoidal(v, a, a), 20);
+    move("MAT 100 start 800", P::SetupTrapezoidalMAT(v, a, a, 100, 800));
+    move("MAT -1", P::SetupTrapezoidalMAT(v, a, a, -1));
+    move("MAT 120001", P::SetupTrapezoidalMAT(v, a, a, 120001));
+    std::cout << " stop while speeding up, at velocity 500\n";
+    auto stop = [&] { s.until("v 500", [&] { return s.axis().velocityCmd >= 500; }); check(s.core.motion->Stop(0), "Stop"); };
+    move("Stop MAT 50", P::SetupTrapezoidalMAT(v, a, a, 50), 1000, 0, stop);
+    move("Stop JerkLimited 200000", P::SetupJerkLimited(v, a, a, 200000, 200000), 1000, 0, stop);
+    std::cout << " axis setting\n";
+    Config::MotionParam original;
+    check(s.core.config->GetMotionParam(0, &original), "GetMotionParam");
+    std::cout << "  default enabled " << original.enableGlobalMovingAverageProfileTimeMilliseconds << ", time " << original.globalMovingAverageProfileTimeMilliseconds << '\n';
+    auto setting = [&](bool enable, double time) {
+        Config::MotionParam p = original;
+        p.enableGlobalMovingAverageProfileTimeMilliseconds = enable;
+        check(s.core.config->SetMotionParam(0, &p), "SetMotionParam");
+        std::cout << "  SetMovingAverageProfileTime(" << time << ") -> " << s.core.config->SetMovingAverageProfileTime(0, time);
+        double read = -1;
+        const int code = s.core.config->GetMovingAverageProfileTime(0, &read);
+        std::cout << ", Get -> " << code << ", " << read << ", enabled " << enable << '\n';
+        std::this_thread::sleep_for(10ms);
+    };
+    try {
+        setting(false, 200);
+        move("Setting 200 off: MAT 50", P::SetupTrapezoidalMAT(v, a, a, 50));
+        setting(true, 200);
+        move("Setting 200 on: MAT 50", P::SetupTrapezoidalMAT(v, a, a, 50));
+        move("Setting 200 on: Trapezoidal", P::SetupTrapezoidal(v, a, a));
+        setting(true, 0);
+        move("Setting 0 on: MAT 50", P::SetupTrapezoidalMAT(v, a, a, 50));
+        setting(true, 120001);
+        setting(true, -1);
+        // Change the setting during a move, then start another one.
+        setting(true, 0);
+        move("Setting changed while moving", P::SetupTrapezoidalMAT(v, a, a, 50), 1000, 0, at(300, [&] { return s.core.config->SetMovingAverageProfileTime(0, 200); }));
+        move("Next move after the change", P::SetupTrapezoidalMAT(v, a, a, 50));
+    } catch (...) { s.idle(); s.core.config->SetMotionParam(0, &original); throw; }
+    s.idle();
+    check(s.core.config->SetMotionParam(0, &original), "SetMotionParam");
+    s.home();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -222,6 +338,7 @@ int main(int argc, char** argv) {
         for (int i = 3; i < argc; ++i) {
             const std::string mode = argv[i];
             if (mode == "jerk") jerk(s);
+            else if (mode == "segments") segments(s);
             else throw std::runtime_error("Unknown mode: " + mode);
         }
     } catch (const std::exception& error) {
