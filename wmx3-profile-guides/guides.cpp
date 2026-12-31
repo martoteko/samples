@@ -75,6 +75,12 @@ struct Session {
             std::this_thread::sleep_for(500us);
         }
     }
+    // StartVel needs velocity mode. Position commands need position mode.
+    void mode(AxisCommandMode::T mode) {
+        idle();
+        check(core.axisControl->SetAxisCommandMode(0, mode), "SetAxisCommandMode");
+        until("command mode", [&] { return axis().axisCommandMode == mode; });
+    }
     void idle() { until("idle", [&] { return axis().opState == OperationState::Idle; }); }
     void home() {
         idle();
@@ -258,7 +264,6 @@ void segments(Session& s) {
     move("TwoVelocityJerkRatio 0.5", P::SetupTwoVelocityJerkRatio(300, a, a, .5, .5, v));
     move("TwoVelocity 500 then 300", P::SetupTwoVelocityTrapezoidal(500, a, a, 300));
     move("TwoVelocity 300 then 0", P::SetupTwoVelocityTrapezoidal(300, a, a, 0));
-    observe("StartVel TwoVelocity", [&] { Velocity::VelCommand c(0, P::SetupTwoVelocityTrapezoidal(300, a, a, v)); return s.core.velocity->StartVel(&c); });
     std::cout << " a new target at position 400 while moving at 1000\n";
     auto second = [&](const std::string& name, double target, const P& profile, int save = 0) {
         move(name, P::SetupTrapezoidal(v, a, a), 3000, save, at(400, [&, target, profile] { Motion::PosCommand c(0, target, profile); return s.core.motion->StartPos(&c); }));
@@ -278,7 +283,19 @@ void segments(Session& s) {
         if (later.opState != OperationState::Idle) check(s.core.motion->Stop(0), "Stop");
     });
     { P p = P::SetupConstantDec(0, 0); p.velocity = 400; p.acc = p.dec = a; move("ConstantDec from rest base 400", p, 500); }
-    observe("StartVel ConstantDec", [&] { Velocity::VelCommand c(0, P::SetupConstantDec(v, 0)); return s.core.velocity->StartVel(&c); });
+    std::cout << " profiles in jog and velocity commands\n";
+    for (auto& [name, profile] : std::vector<std::pair<std::string, P>>{{"Trapezoidal", P::SetupTrapezoidal(v, a, a)}, {"TwoVelocity", P::SetupTwoVelocityTrapezoidal(300, a, a, v)}, {"ConstantDec", P::SetupConstantDec(v, 0)}}) {
+        s.home();
+        Motion::JogCommand jog(0, profile);
+        const int jogged = s.core.motion->StartJog(&jog);
+        if (jogged == 0) { std::this_thread::sleep_for(50ms); s.core.motion->Stop(0); }
+        s.mode(AxisCommandMode::Velocity);
+        Velocity::VelCommand velocity(0, profile);
+        const int run = s.core.velocity->StartVel(&velocity);
+        if (run == 0) { std::this_thread::sleep_for(50ms); s.core.velocity->Stop(0); }
+        s.mode(AxisCommandMode::Position);
+        std::cout << "  " << std::left << std::setw(12) << name << " StartJog " << jogged << ", StartVel " << run << '\n';
+    }
     std::cout << " moving average\n";
     for (double t : {0., 20., 50., 100., 150., 200.}) move("MAT " + std::to_string(int(t)), P::SetupTrapezoidalMAT(v, a, a, t), 1000, t != 20 && t != 150 ? 320 : 0);
     move("MAT 20.4", P::SetupTrapezoidalMAT(v, a, a, 20.4));
@@ -326,6 +343,168 @@ void segments(Session& s) {
     s.home();
 }
 
+// Changing a move that is already running.
+struct Change {
+    Session& s;
+    std::ofstream trace, table;
+    const double v = 1000, a = 5000;
+    Change(Session& s, const std::string& name) : s(s), trace(s.create(name + "-trace.csv")), table(s.create(name + "-summary.csv")) {
+        trace << std::setprecision(7) << "case,ms,position,velocity,acceleration\n";
+        table << "case,second_call_code,command_position_at_call,farthest_position,end_position,total_ms,peak_velocity,peak_acceleration,peak_deceleration\n";
+    }
+    Profile feed() const { return Profile::SetupTrapezoidal(v, a, a); }
+    // Run start, wait for the command position, and then make the second call.
+    void run(const std::string& name, const std::function<int()>& start, double position, const std::function<int()>& call, bool save = false) {
+        int code, second = 0;
+        double at = 0;
+        const auto rows = record(s, start, code, [&] {
+            s.until("position", [&] { return (at = s.axis().posCmd) >= position; });
+            second = call();
+        });
+        double top = 0, acc = 0, dec = 0, far = 0;
+        for (size_t i = 1; i < rows.size(); ++i) {
+            const double x = (rows[i].vel - rows[i - 1].vel) * 1000;
+            top = std::max(top, rows[i].vel); acc = std::max(acc, x); dec = std::max(dec, -x); far = std::max(far, rows[i].pos);
+            if (save) trace << name << ',' << i << ',' << rows[i].pos << ',' << rows[i].vel << ',' << x << '\n';
+        }
+        std::cout << "  " << std::left << std::setw(32) << name << " -> " << code << '/' << second << std::setprecision(6) << " at " << at << ", far " << far << ", end " << rows.back().pos
+                  << ", total " << rows.size() - 1 << ", v " << top << ", a " << acc << ", d " << dec << '\n';
+        table << name << ',' << second << ',' << at << ',' << far << ',' << rows.back().pos << ',' << rows.size() - 1 << ',' << top << ',' << acc << ',' << dec << '\n';
+    }
+    std::function<int()> move(const Profile& p, double target = 1000) {
+        return [this, p, target] { Motion::PosCommand c(0, target, p); return s.core.motion->StartPos(&c); };
+    }
+};
+
+void change(Session& s) {
+    std::cout << "change\n";
+    Change t(s, "change");
+    auto& m = *s.core.motion;
+    using Call = int (Motion::*)(Motion::PosCommand*);
+    auto with = [&](Call call, const std::function<void(Motion::PosCommand&)>& set) {
+        return [&m, call, set] { Motion::PosCommand c; c.axis = 0; set(c); return (m.*call)(&c); };
+    };
+    auto target = [&](double x) { return with(static_cast<Call>(&Motion::OverridePos), [=](auto& c) { c.target = x; }); };
+    auto add = [&](double x) { return with(static_cast<Call>(&Motion::OverrideMov), [=](auto& c) { c.target = x; }); };
+    auto velocity = [&](double x) { return with(static_cast<Call>(&Motion::OverrideVel), [=](auto& c) { c.profile.velocity = x; }); };
+    auto acc = [&](double x) { return with(static_cast<Call>(&Motion::OverrideAcc), [=](auto& c) { c.profile.acc = x; }); };
+    auto dec = [&](double x) { return with(static_cast<Call>(&Motion::OverrideDec), [=](auto& c) { c.profile.dec = x; }); };
+    auto jacc = [&](double x) { return with(static_cast<Call>(&Motion::OverrideJerkAcc), [=](auto& c) { c.profile.jerkAcc = x; }); };
+    auto jdec = [&](double x) { return with(static_cast<Call>(&Motion::OverrideJerkDec), [=](auto& c) { c.profile.jerkDec = x; }); };
+    auto profile = [&](const Profile& p) { return with(static_cast<Call>(&Motion::OverrideProfile), [=](auto& c) { c.profile = p; }); };
+    const auto feed = t.move(t.feed());
+    const auto name = [](const std::string& text, double x) { return text + ' ' + std::to_string(int(x)); };
+
+    std::cout << " target, called at 500\n";
+    t.run("No change", feed, 500, [] { return 0; }, true);
+    for (double x : {1200., 700., 550., 400.}) t.run(name("OverridePos", x), feed, 500, target(x), true);
+    t.run("OverrideMov 200", feed, 500, add(200));
+    t.run("OverrideMov -200", feed, 500, add(-200));
+    Config::MotionParam original;
+    check(s.core.config->GetMotionParam(0, &original), "GetMotionParam");
+    std::cout << "  default prohibitOvertravel " << original.prohibitOvertravel << '\n';
+    for (auto type : {Config::ProhibitOvertravelType::Disabled, Config::ProhibitOvertravelType::ChangeInitialVelocity}) {
+        auto p = original;
+        p.prohibitOvertravel = type;
+        check(s.core.config->SetMotionParam(0, &p), "SetMotionParam");
+        const std::string tail = type == Config::ProhibitOvertravelType::Disabled ? " Disabled" : " ChangeInitialVelocity";
+        t.run("OverridePos 550" + tail, feed, 500, target(550), true);
+        t.run("OverridePos 400" + tail, feed, 500, target(400));
+    }
+    check(s.core.config->SetMotionParam(0, &original), "SetMotionParam");
+
+    std::cout << " when a value is used: 30 speeding up, 500 cruising, 930 slowing down\n";
+    for (double at : {30., 500., 930.}) {
+        const std::string tail = at == 30 ? " speeding up" : at == 500 ? " cruising" : " slowing down";
+        t.run("OverrideVel 1500" + tail, feed, at, velocity(1500), true);
+        t.run("OverrideVel 500" + tail, feed, at, velocity(500), true);
+        t.run("OverrideAcc 10000" + tail, feed, at, acc(10000), true);
+        t.run("OverrideDec 10000" + tail, feed, at, dec(10000), true);
+    }
+    t.run("Acc 10000 then Vel 1500", feed, 500, [&] { const int code = acc(10000)(); return code ? code : velocity(1500)(); });
+    std::cout << " jerk and profile\n";
+    const auto soft = t.move(Profile::SetupJerkLimited(t.v, t.a, t.a, 50000, 50000));
+    t.run("JerkLimited", soft, 500, [] { return 0; });
+    t.run("OverrideJerkAcc 20000 speeding up", soft, 10, jacc(20000));
+    t.run("OverrideJerkDec 20000 cruising", soft, 500, jdec(20000));
+    t.run("OverrideJerkDec on Trapezoidal", feed, 500, jdec(20000));
+    t.run("OverrideProfile SCurve", feed, 500, profile(Profile::SetupSCurve(1500, t.a, t.a)));
+    t.run("OverrideProfile partial", feed, 500, with(static_cast<Call>(&Motion::OverrideProfile), [](auto& c) { c.profile.velocity = 1500; }));
+    std::cout << " velocity command\n";
+    auto start = [&] { s.mode(AxisCommandMode::Velocity); Velocity::VelCommand c(0, t.feed()); return s.core.velocity->StartVel(&c); };
+    auto position = [&] { s.mode(AxisCommandMode::Position); };
+    auto brake = [&](const std::function<int()>& call) { return [&s, call] { const int code = call(); std::this_thread::sleep_for(700ms); s.core.velocity->Stop(0); return code; }; };
+    t.run("StartVel then OverrideVel -500", start, 500, brake([&] { Velocity::VelCommand c; c.axis = 0; c.profile.velocity = -500; return s.core.velocity->OverrideVel(&c); })); position();
+    t.run("StartVel then motion OverrideVel", start, 500, brake(velocity(500))); position();
+    t.run("StartVel then OverridePos", start, 500, brake(target(800))); position();
+    auto jog = [&] { Motion::JogCommand c(0, t.feed()); return m.StartJog(&c); };
+    t.run("StartJog then OverrideVel -500", jog, 500, [&] { const int code = velocity(-500)(); std::this_thread::sleep_for(700ms); m.Stop(0); return code; });
+    t.run("StartJog then OverridePos", jog, 500, [&] { const int code = target(800)(); std::this_thread::sleep_for(700ms); m.Stop(0); return code; });
+    std::cout << " while Idle:";
+    s.home();
+    for (auto& call : {target(100), add(100), velocity(500), acc(1000), dec(1000), jacc(1000), jdec(1000), profile(t.feed())}) std::cout << ' ' << call();
+    std::cout << '\n';
+    s.home();
+}
+
+void superimpose(Session& s) {
+    std::cout << "superimpose\n";
+    Change t(s, "superimpose");
+    auto& m = *s.core.motion;
+    const auto feed = t.move(t.feed());
+    auto add = [&](double distance, double v = 200) { return [&, distance, v] { Motion::PosCommand c(0, distance, Profile::SetupTrapezoidal(v, 5000, 5000)); return m.SuperimposeMov(&c); }; };
+    auto target = [&](double x) { return [&, x] { Motion::PosCommand c; c.axis = 0; c.target = x; return m.OverridePos(&c); }; };
+    // Both states change on their own, so wait until neither motion is left.
+    auto finish = [&](const std::function<int()>& call, const std::function<int()>& later = {}, int wait = 0) {
+        return [&s, call, later, wait] {
+            int code = call();
+            if (code == 0 && later) { std::this_thread::sleep_for(std::chrono::milliseconds(wait)); code = later(); }
+            s.until("base idle", [&] { return s.axis().opState == OperationState::Idle; });
+            const auto now = s.axis();
+            std::cout << "  [Idle at " << now.posCmd << ", execSuperimposedMotion " << now.execSuperimposedMotion << ", velocity " << now.velocityCmd << "]\n";
+            s.until("superimposed", [&] { return !s.axis().execSuperimposedMotion; });
+            return code;
+        };
+    };
+    t.run("Superimpose +50", feed, 400, finish(add(50)), true);
+    t.run("Superimpose -50", feed, 400, finish(add(-50)), true);
+    t.run("Superimpose +50 late", feed, 850, finish(add(50)), true);
+    t.run("StopSuperimpose", feed, 400, finish(add(50), [&] { return m.StopSuperimpose(0); }, 100), true);
+    t.run("Superimpose then OverridePos 1200", feed, 400, finish(add(50), target(1200), 100));
+    t.run("Superimpose then OverrideVel 500", feed, 400, finish(add(50), [&] { Motion::PosCommand c; c.axis = 0; c.profile.velocity = 500; return m.OverrideVel(&c); }, 100));
+    t.run("Superimpose then Stop", feed, 400, finish(add(50), [&] { return m.Stop(0); }, 100));
+    t.run("OverrideMov +50", feed, 400, finish([&] { Motion::PosCommand c; c.axis = 0; c.target = 50; return m.OverrideMov(&c); }), true);
+    t.run("StopSuperimpose without one", feed, 400, finish([&] { return m.StopSuperimpose(0); }));
+    t.run("Superimpose on StartJog", [&] { Motion::JogCommand c(0, t.feed()); return m.StartJog(&c); }, 400, [&] { const int code = add(50)(); std::this_thread::sleep_for(400ms); m.Stop(0); return code; });
+    t.run("Superimpose on StartVel", [&] { s.mode(AxisCommandMode::Velocity); Velocity::VelCommand c(0, t.feed()); return s.core.velocity->StartVel(&c); }, 400, [&] { const int code = add(50)(); s.core.velocity->Stop(0); return code; });
+    s.mode(AxisCommandMode::Position);
+    // The new target or speed counts from where the axis is, and the part of the superimposed distance that is left is added.
+    t.run("Superimpose then OverridePos after it", feed, 400, finish(add(50), target(1200), 350));
+    t.run("Superimpose then OverrideMov +200", feed, 400, finish(add(50), [&] { Motion::PosCommand c; c.axis = 0; c.target = 200; return m.OverrideMov(&c); }, 100));
+    std::cout << " two axes in one call\n";
+    check(s.core.axisControl->SetServoOn(1, true, timeout_ms), "SetServoOn");
+    static CoreMotionStatus both;
+    auto second = [&]() -> CoreMotionAxisStatus& { check(s.core.GetStatus(&both), "GetStatus"); return both.axesStatus[1]; };
+    s.until("axis 1 on", [&] { return second().servoOn; });
+    for (bool moving : {true, false}) {
+        auto start = [&, moving] {
+            Motion::PosCommand c[2] = {{0, 1000, t.feed()}, {1, second().posCmd + 1000, t.feed()}};
+            return m.StartPos(moving ? 2 : 1, c);
+        };
+        const double origin = second().posCmd;
+        t.run(moving ? "Two axes both moving" : "Two axes one idle", start, 400, [&, origin] {
+            Motion::PosCommand c[2];
+            for (int i = 0; i < 2; ++i) { c[i].axis = i; c[i].target = i ? origin + 1200 : 1200; }
+            const int code = m.OverridePos(2, c);
+            s.until("axis 1 idle", [&] { return second().opState == OperationState::Idle; });
+            return code;
+        });
+        std::cout << "  axis 1 moved " << second().posCmd - origin << '\n';
+    }
+    { Motion::PosCommand c(1, 0, t.feed()); m.StartPos(&c); std::this_thread::sleep_for(5ms); s.until("axis 1 home", [&] { return second().opState == OperationState::Idle; }); }
+    s.home();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -339,6 +518,8 @@ int main(int argc, char** argv) {
             const std::string mode = argv[i];
             if (mode == "jerk") jerk(s);
             else if (mode == "segments") segments(s);
+            else if (mode == "change") change(s);
+            else if (mode == "superimpose") superimpose(s);
             else throw std::runtime_error("Unknown mode: " + mode);
         }
     } catch (const std::exception& error) {
