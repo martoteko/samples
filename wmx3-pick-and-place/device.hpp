@@ -22,6 +22,7 @@ constexpr unsigned homing_timeout_ms = 30000;
 // Places in mm after homing. The nozzle touches the top of a part at part_top.
 constexpr double pick_x = 100, place_x = 300;
 constexpr double top = 0, part_top = -80;
+constexpr double in_place = 0.05;  // The measured position must be this close to the target. Set it to what the real process needs.
 
 // Bits of output byte 0 and input byte 0.
 enum Output { Suction = 0, CallLamp = 1 };
@@ -155,17 +156,17 @@ public:
 
     void start(int axis, double target) {
         auto command = position(axis, target);
-        check(core_.motion->StartPos(&command), "StartPos");
+        require(core_.motion->StartPos(&command), "StartPos");
     }
     // The engine starts the axis when the condition is true.
     void start(int axis, double target, TriggerEvents when) {
         auto command = position(axis, target);
-        check(core_.motion->StartPos(&command, &when), "StartPos with a condition");
+        require(core_.motion->StartPos(&command, &when), "StartPos with a condition");
     }
     void start(int axis, double target, Trigger when) {
         auto command = position(axis, target);
         command.SetTrigger(when);
-        check(core_.motion->StartPos(&command), "StartPos with a trigger");
+        require(core_.motion->StartPos(&command), "StartPos with a trigger");
     }
 
     // Conditions on the measured position of an axis.
@@ -186,7 +187,8 @@ public:
         return when;
     }
 
-    // Wait until the axis stands at its target. Stop both axes if the part is lost or the axis stops elsewhere.
+    // Wait until the axis stands at its target, by command and by measurement.
+    // Stop both axes if the part is lost, the servo is off, or the axis stops elsewhere.
     void arrive(int axis, double target) {
         const auto begin = std::chrono::steady_clock::now();
         for (;;) {
@@ -196,11 +198,13 @@ public:
             }
             const auto now = status(axis);
             const auto waited = std::chrono::steady_clock::now() - begin;
+            if (!now.servoOn || now.ampAlarm) fail(std::string(name(axis)) + " has its servo off or an alarm");
             if (now.opState == OperationState::Idle) {
-                if (std::abs(now.posCmd - target) < 0.001) return;
-                if (waited > std::chrono::milliseconds(50)) fail(std::string(name(axis)) + " stopped before its target");
+                const bool commanded = std::abs(now.posCmd - target) < 0.001;
+                if (commanded && std::abs(now.actualPos - target) < in_place) return;
+                if (!commanded && waited > std::chrono::milliseconds(50)) fail(std::string(name(axis)) + " stopped before its target");
             }
-            if (!now.servoOn || waited > std::chrono::seconds(10)) fail(std::string(name(axis)) + " does not arrive");
+            if (waited > std::chrono::seconds(10)) fail(std::string(name(axis)) + " does not arrive");
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
@@ -225,7 +229,7 @@ private:
 
     CoreMotionAxisStatus status(int axis) {
         CoreMotionStatus all;
-        check(core_.GetStatus(&all), "GetStatus");
+        require(core_.GetStatus(&all), "GetStatus");
         return all.axesStatus[axis];
     }
 
@@ -238,11 +242,16 @@ private:
         throw std::runtime_error(reason);
     }
 
-    void write(Output bit, bool on) { check(io_.SetOutBit(0, bit, on), "SetOutBit"); }
+    // Another axis may already be moving when an operation fails, so stop both axes before reporting the error.
+    void require(int code, const std::string& operation) {
+        if (code != 0) fail(operation + ": WMX3 error " + std::to_string(code));
+    }
+
+    void write(Output bit, bool on) { require(io_.SetOutBit(0, bit, on), "SetOutBit"); }
 
     bool read(Input bit) {
         unsigned char on = 0;
-        check(io_.GetInBit(0, bit, &on), "GetInBit");
+        require(io_.GetInBit(0, bit, &on), "GetInBit");
         return on;
     }
 
