@@ -330,11 +330,11 @@ ros2 run wmx_r2_observe record_cycles reflex.csv 4    # then: python3 arm/reflex
 
 The first argument makes the same motion 1, 1.5 or 2 times as fast, with the square of that in acceleration. `blind`, `wait` or `brake` is what the arm does when the box appears, and `stay` or `search` what it does afterwards. **Simulation only: the arm can go through the box.**
 
-`arm/reflex_to_rrd.py` prints the values of a run, or makes a recording of two runs at the same pace:
+`arm/reflex_to_rrd.py` prints the values of a run, or makes a recording of five runs at the same pace (`blind stay`, `wait stay`, `brake stay`, `wait search` and `brake search`, in this order):
 
 ```bash
 /opt/rerun-venv/bin/python arm/reflex_to_rrd.py movensys-manipulator 2 reflex.csv
-/opt/rerun-venv/bin/python arm/reflex_to_rrd.py movensys-manipulator 2 wait.csv reflex.csv reflex.rrd
+/opt/rerun-venv/bin/python arm/reflex_to_rrd.py movensys-manipulator 2 wait.csv check.csv brake.csv check-search.csv brake-search.csv reflex.rrd
 ```
 
 Seconds from the box to the goal in ten runs each (shortest, median, longest):

@@ -1,9 +1,10 @@
 """Show how the arm reacted to the box, from CSV files of record_cycles and reflex_box.py.
 
 Usage: python reflex_to_rrd.py <movensys-manipulator directory> <pace> <CSV file> ...
-       python reflex_to_rrd.py <movensys-manipulator directory> <pace> <CSV of the left side> <CSV of the right side> <new RRD file>
+       python reflex_to_rrd.py <movensys-manipulator directory> <pace> <five CSV files> <new RRD file>
        python reflex_to_rrd.py <movensys-manipulator directory> <pace> <CSV file> ... --csv <directory>
-The first form prints the values. The second form also makes a Rerun recording, and the third one a small CSV file for each file.
+The first form prints the values. The second form also makes a Rerun recording of five runs in the order blind stay, wait stay, brake stay,
+wait search, brake search, and the third one a small CSV file for each file.
 The time is 0 when the box appears.
 """
 import csv
@@ -18,6 +19,9 @@ from box_to_rrd import surface
 from dodge_to_rrd import CYCLE, STEP, eye
 from model import ASSETS
 from moving_to_rrd import DELAY, record, show, trace
+
+NAMES = 'Wait without a check', 'Check, then wait or brake', 'Brake first', 'Check, and keep looking', 'Brake first, and keep looking'
+COLORS = (240, 120, 20), (200, 60, 140), (150, 115, 30), (50, 110, 200), (40, 160, 80)
 
 
 def spare(run):
@@ -35,7 +39,7 @@ if __name__ == '__main__':
     directory = Path(arguments.pop()) if len(arguments) > 1 and arguments[-2] == '--csv' else None
     if directory:
         arguments.pop()
-    if len(arguments) < 3 or (output and len(arguments) != 4):
+    if len(arguments) < 3 or (output and len(arguments) != 7):
         raise SystemExit(__doc__)
     model, pace, paths = Path(arguments[0]), float(arguments[1]), arguments[2:]
     if output and output.exists():
@@ -56,17 +60,15 @@ if __name__ == '__main__':
         import rerun as rr
         import rerun.blueprint as rrb
 
+        roots = [f'run{i}' for i in range(1, 6)]
         with rr.RecordingStream('wmx3-r2-arm-reflex') as stream:
             stream.save(output)
-            record(stream, runs, 0, model, ('wait without a check', 'brake first and keep looking'), step=10)
-            views = [rrb.Spatial3DView(origin=root, name=name, line_grid=rrb.LineGrid3D(spacing=0.1), eye_controls=eye())
-                     for root, name in (('left', 'Wait: go on for 0.3 s without a check'), ('right', 'Brake first, keep looking for a better way'))]
+            record(stream, runs, 0, model, NAMES, 20, roots, COLORS)
+            views = [rrb.Spatial3DView(origin=root, name=f'{k}. {name} ({color})', line_grid=rrb.LineGrid3D(spacing=0.1), eye_controls=eye())
+                     for k, (root, name, color) in enumerate(zip(roots, NAMES, ('orange', 'pink', 'brown', 'blue', 'green')), 1)]
+            plots = rrb.Vertical(rrb.TimeSeriesView(origin='speed', name='Speed of the fastest joint [rad/s]', plot_legend=rrb.PlotLegend(visible=False)),
+                                 rrb.TimeSeriesView(origin='distance', name='Distance between the arm and the box [mm]', plot_legend=rrb.PlotLegend(visible=False)))
             stream.send_blueprint(rrb.Blueprint(
-                rrb.Vertical(
-                    rrb.Horizontal(*views),
-                    rrb.Horizontal(
-                        rrb.TimeSeriesView(origin='speed', name='Speed of the fastest joint [rad/s]'),
-                        rrb.TimeSeriesView(origin='distance', name='Distance between the arm and the box [mm]')),
-                    row_shares=[3, 2]),
+                rrb.Vertical(rrb.Horizontal(*views[:3]), rrb.Horizontal(*views[3:], plots)),
                 rrb.TimePanel(state='collapsed', loop_mode='all', playback_speed=0.25),
                 rrb.BlueprintPanel(state='collapsed'), rrb.SelectionPanel(state='collapsed')))
