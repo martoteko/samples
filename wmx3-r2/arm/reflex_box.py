@@ -61,8 +61,8 @@ class Arm:
         state = self.at(begin)
         return path if np.abs(state[1]).max() < 1e-3 and np.abs(path.points[0][1] - state[0]).max() < 1e-3 else join(state, path, self.pace)
 
-    def brake_now(self):
-        self.curve, self.begin, self.handle = brake_now(self.at, self.handle, SOON, self.pace)
+    def brake_now(self, at=None):
+        self.curve, self.begin, self.handle = brake_now(at or self.at, self.handle, SOON, self.pace)
         self.going = False
 
     def blocked(self, step=0.1):
@@ -81,14 +81,14 @@ def give_room(angles):
 
 def wait_for_plans(arm, switch, careful):
     """Stay on the trajectory until this time, and take the best plan so far."""
-    state, old = arm.at(switch), (arm.curve, arm.begin)
+    state, curve, begin = arm.at(switch), arm.curve, arm.begin
     if not arm.brake(switch):
         arm.brake_now()
         print('the node rejected the trajectory that brakes later')
         return
     if careful and arm.blocked(0.05):
-        arm.curve, arm.begin = old
-        arm.brake_now()
+        stop = arm.curve  # The check takes time, so this one may have begun already.
+        arm.brake_now(lambda t: stop.at(t - switch) if t > switch else curve.at(t - begin))
         print('too close to go on while planning')
         return
     best = None

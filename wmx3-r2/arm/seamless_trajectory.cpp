@@ -407,27 +407,35 @@ private:
         s.position = corrected;
     }
 
-    // Slow down along the present direction. All joints use the same time, so that the strongest one stays inside cancel_deceleration.
+    // Slow down from the present speed and acceleration. All joints use the same time, so that the strongest one stays inside
+    // cancel_deceleration. If the arm accelerates or brakes harder than that already, its present acceleration is the limit.
     void slow_down() {
         const State from = plan_.at(queued_ * cycle);
-        for (double seconds = 0.1;; seconds += 0.05) {
-            Plan plan;
-            plan.last = from;
-            State to;
-            for (int j = 0; j < joints; ++j) to.position[j] = from.position[j] + from.velocity[j] * seconds / 2;
-            plan.add(to, seconds);
-            try {
-                plan.verify(cancel_deceleration);
-            } catch (const std::exception&) {
-                if (seconds < 5) continue;
+        double present = cancel_deceleration;
+        for (double a : from.acceleration) present = std::max(present, std::abs(a) + 1e-6);
+        for (const double limit : {present, max_acceleration}) {
+            for (double seconds = 0.1; seconds < 3; seconds += 0.05) {
+                Plan plan;
+                plan.last = from;
+                State to;
+                // With this distance, the speed is a polynomial of degree 3, which does not swing.
+                for (int j = 0; j < joints; ++j)
+                    to.position[j] = from.position[j] + from.velocity[j] * seconds / 2 + from.acceleration[j] * seconds * seconds / 12;
+                plan.add(to, seconds);
+                try {
+                    plan.verify(limit);
+                } catch (const std::exception&) {
+                    continue;
+                }
+                plan_ = plan;
+                queued_ = 0;
+                place_ = 0;
+                shift_.forget();
+                stopping_ = true;
+                return;
             }
-            plan_ = plan;
-            queued_ = 0;
-            place_ = 0;
-            shift_.forget();
-            stopping_ = true;
-            return;
         }
+        throw std::runtime_error("No way to slow down");  // Then the engine stops the arm.
     }
 
     void finish(const std::shared_ptr<Handle>& handle, int code, const std::string& text) {
