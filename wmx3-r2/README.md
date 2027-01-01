@@ -308,7 +308,17 @@ ros2 run wmx_r2_observe record_cycles ahead.csv 6    # then: python3 arm/moving_
 
 The arguments of `moving_box.py` are the speed of the box in m/s, `once`, `again` or `ahead`, the seconds from the start of the motion to the box (0.8), and the budget in seconds (0.3). `moving_to_rrd.py movensys-manipulator 0.1 <CSV file>` prints the values of a run. **Simulation only: the arm can go through the box.**
 
-The results are being measured again and are not here yet.
+In how many of ten runs the arm touched the box, which appeared 0.8 s after the start:
+
+| Speed of the box | `once` | `again` | `ahead` |
+| ---: | ---: | ---: | ---: |
+| 50 mm/s | 0 | 0 | 0 |
+| 100 mm/s | 7 | 7 | 0 |
+| 200 mm/s | 8 | 10 | 0 |
+| 400 mm/s | 5 | 0 | 0 |
+| 800 mm/s | 0 | 0 | 0 |
+
+With `again`, the box comes closer while the program plans, and hits the arm while it brakes or just after it stopped. At 400 mm/s it passed 3 to 5 mm away. At 800 mm/s it is gone before the arm gets there.
 
 ## Between two boxes
 

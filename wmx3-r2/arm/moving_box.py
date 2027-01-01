@@ -94,7 +94,8 @@ def run(goal, speed, mode, delay, budget):
             if path is None:
                 continue
             new = path if np.abs(state[1]).max() < 1e-3 else join(state, path)
-            if new and (shortest is None or new.times[-1] < shortest) and clear(new, switch, box, new.times[1], margin=room) and send(new, switch):  # The next look checks the rest.
+            # Only the joining piece is checked here, to save time. The next look checks the rest.
+            if new and (shortest is None or new.times[-1] < shortest) and clear(new, switch, box, new.times[1], margin=room) and send(new, switch):
                 curve, begin, going, shortest, margin = new, switch, True, new.times[-1], room
         print(f'{now() - box.appears:.2f} s: {tries} plans, {"none in time" if shortest is None else f"{shortest:.2f} s to the goal, margin {margin * 1000:.0f} mm"}')
         time.sleep(max(0, switch - now()))  # The node keeps one trajectory that waits.
