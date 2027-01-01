@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has eighteen experiments: a box that moves toward the arm (`arm/moving_box.py`), a box that the arm goes around without a stop (`arm/dodge_box.py`), a sphere with bumps (`arm/bumpy_sphere.py`), a path that is corrected with a distance sensor (`arm/follow_sphere.py`), a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has nineteen experiments: a reaction like that of a person, which slows down first and keeps looking for a better way (`arm/reflex_box.py`), a box that moves toward the arm (`arm/moving_box.py`), a box that the arm goes around without a stop (`arm/dodge_box.py`), a sphere with bumps (`arm/bumpy_sphere.py`), a path that is corrected with a distance sensor (`arm/follow_sphere.py`), a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -319,6 +319,26 @@ In how many of ten runs the arm touched the box, which appeared 0.8 s after the 
 | 800 mm/s | 0 | 0 | 0 |
 
 With `again`, the box comes closer while the program plans, and hits the arm while it brakes or just after it stopped. At 400 mm/s it passed 3 to 5 mm away. At 800 mm/s it is gone before the arm gets there.
+
+## Slow down first, and keep looking
+
+`arm/reflex_box.py` takes two ideas from how a person reacts to a box. `brake` slows down at once and goes over to the first plan, and `search` keeps asking MoveIt 2 for plans on the way and takes every one that arrives at least 0.1 s earlier. Start the same programs as for `dodge_box.py`, and `record_cycles` before each run:
+
+```bash
+ros2 run wmx_r2_observe record_cycles reflex.csv 4    # then: python3 arm/reflex_box.py 2 brake search
+```
+
+The first argument makes the same motion 1, 1.5 or 2 times as fast, with the square of that in acceleration. `blind`, `wait` or `brake` is what the arm does when the box appears, and `stay` or `search` what it does afterwards. **Simulation only: the arm can go through the box.**
+
+Seconds from the box to the goal in ten runs each (shortest, median, longest):
+
+| Pace | `blind stay` | `wait stay` | `brake stay` | `wait search` | `brake search` |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2.7, 3.8, 6.8 | 2.9, 4.1, 5.3 | 3.0, 4.6, 6.0 | 2.6, 3.1, 3.5 | 2.7, 3.1, 3.7 |
+| 1.5 | 2.0, 3.1, 5.0 | 2.5, 3.1, 4.7 | 2.0, 3.2, 4.3 | 1.8, 2.2, 2.8 | 1.8, 2.0, 2.4 |
+| 2 | never arrived | 2.0, 2.6, 3.3 | 1.6, 2.2, 2.4 | 1.5, 1.7, 1.9 | 1.4, 1.6, 2.8 |
+
+At a pace of 2, `blind` stopped 1 mm from the box in all ten runs. MoveIt 2 saw this as touching, and found no way out. `wait` noticed each time that 0.3 s would be too long, and braked at once. In the other 140 runs, the arm stayed at least 30 mm away.
 
 ## Between two boxes
 
