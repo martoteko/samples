@@ -15,6 +15,7 @@ namespace {
 struct Session {
     WMX3Api api;
     CoreMotion core{&api};
+    IO io{&api};
     bool communicating = false;
     double cycle_ms = 0;
 
@@ -46,33 +47,94 @@ struct Session {
 };
 
 struct Scenario {
-    Place start;  // Where the nozzle stood when the power was cut
-    SwitchLayout switches;
     std::function<void(device::Device&)> run;
-    bool fails = false;  // The scenario ends with an error on purpose.
+    Surroundings around;
+    bool fails = false;     // The scenario ends with an error on purpose.
+    bool homed = true;      // Home first and go above the right tray. Only then does the recording start.
+    Place start{20, -10};   // Where the nozzle stood when the power was cut
+    SwitchLayout switches;
 };
 
 std::map<std::string, Scenario> scenarios() {
-    const Place in_tray{300, -80};
-    SwitchLayout broken;
-    broken.z_home_works = false;
-    const auto home = [](device::Device& d) { d.home(); };
-    return {
-        // Part 1: homing. The nozzle starts low, inside the tray on the right.
-        {"home-together", {in_tray, {}, [](device::Device& d) { d.home_together(); }}},
-        {"home-z-first", {in_tray, {}, home}},
-        {"home-z-broken", {in_tray, broken, home, true}},
-        {"home-z-broken-no-limit", {in_tray, broken, [](device::Device& d) {
-            d.max_limit_reverse_mm = 0;
-            d.configure();
-            d.home();
-        }, true}},
-        {"home-again", {in_tray, {}, [](device::Device& d) {
-            d.home();
-            std::this_thread::sleep_for(300ms);
-            d.home();
-        }}},
+    using device::Device;
+    std::map<std::string, Scenario> all;
+
+    // Part 1: homing. The nozzle starts low, inside the right tray, where it was placing a part.
+    const auto homing = [&](const std::string& name, std::function<void(Device&)> run, bool switch_works = true) {
+        Scenario s{run};
+        s.around.part_x = device::place_x;
+        s.fails = !switch_works;
+        s.homed = false;
+        s.start = {device::place_x, device::part_top};
+        s.switches.z_home_works = switch_works;
+        all[name] = s;
     };
+    const auto home = [](Device& d) { d.home(); };
+    homing("home-together", [](Device& d) { d.home_together(); });
+    homing("home-z-first", home);
+    homing("home-z-broken", home, false);
+    homing("home-z-broken-no-limit", [](Device& d) {
+        d.max_limit_reverse_mm = 0;
+        d.configure();
+        d.home();
+    }, false);
+    homing("home-again", [](Device& d) {
+        d.home();
+        std::this_thread::sleep_for(300ms);
+        d.home();
+    });
+
+    // Part 2: one cycle. Suction takes 80 ms, or 150 ms with a clogged filter.
+    for (const auto& [suffix, suction_ms] : {std::pair{"", 80}, {"-slow", 150}}) {
+        Surroundings around;
+        around.suction_ms = suction_ms;
+        all[std::string("cycle-timer") + suffix] = {[](Device& d) {
+            d.suction_timer_ms = 100;
+            d.cycle();
+        }, around};
+        all[std::string("cycle-sensor") + suffix] = {[](Device& d) { d.cycle(); }, around};
+    }
+
+    // Part 3: X starts while Z is still on its way up. The number is the height in mm at which X starts.
+    for (int height : {80, 70, 60, 50, 40, 20}) {
+        all["overlap-" + std::to_string(height)] = {[height](Device& d) {
+            d.overlap = true;
+            d.clear_z = -height;
+            d.cycle();
+        }, {}};
+    }
+    // Another program stops Z at -65 while X waits for it. This program does nothing for a second, to show the reservation alone.
+    const auto z_stops = [&](const std::string& name, std::function<void(Device&)> reserve_x) {
+        Surroundings around;
+        around.stop_z_at = -65;
+        all[name] = {[reserve_x](Device& d) {
+            d.travel(device::pick_x);
+            d.grip();
+            std::this_thread::sleep_for(200ms);
+            d.start(device::Z, device::top);
+            reserve_x(d);
+            std::this_thread::sleep_for(1000ms);
+            d.stop();
+        }, around};
+    };
+    z_stops("z-stops-distance", [](Device& d) { d.start(device::X, device::place_x, Trigger(device::Z, TriggerType::RemainingDistance, -d.clear_z)); });
+    z_stops("z-stops-position", [](Device& d) { d.start(device::X, device::place_x, Device::above(device::Z, d.clear_z)); });
+
+    // Part 4: the part is lost on the way, or there is none to pick up.
+    const auto trouble = [&](const std::string& name, bool watch, Surroundings around) {
+        all[name] = {[watch](Device& d) {
+            d.overlap = true;
+            d.watch_part = watch;
+            d.cycle_until_placed();
+        }, around};
+    };
+    Surroundings drop, empty;
+    drop.lose_part_x = 180;
+    empty.part_x = nowhere;
+    trouble("drop-unwatched", false, drop);
+    trouble("drop-watched", true, drop);
+    trouble("pick-empty", true, empty);
+    return all;
 }
 }  // namespace
 
@@ -88,11 +150,15 @@ int main(int argc, char** argv) {
     try {
         if (std::filesystem::exists(argv[3])) throw std::runtime_error("Choose a new CSV file");
         Session session(argv[1]);
-        device::Device device(session.core);
+        device::Device device(session.core, session.io);
         device.configure();
         device.servo_on();
-        SimulatedSensors sensors(argv[1], scenario.start, scenario.switches);
+        SimulatedSensors sensors(argv[1], scenario.start, scenario.switches, scenario.around);
         std::this_thread::sleep_for(50ms);
+        if (scenario.homed) {
+            device.home();
+            device.move(device::X, device::place_x);
+        }
 
         Recorder recorder(session.api);
         recorder.start();
@@ -100,7 +166,7 @@ int main(int argc, char** argv) {
         bool failed = false;
         try {
             scenario.run(device);
-            std::cout << "Homed\n";
+            std::cout << "Finished without an error\n";
         } catch (const std::exception& e) {
             failed = true;
             std::cout << "Stopped: " << e.what() << '\n';
@@ -108,7 +174,7 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_for(500ms);
         recorder.stop();
         sensors.stop();
-        recorder.write(argv[3], session.cycle_ms, [&](int axis, int encoder) { return sensors.place(axis, encoder); });
+        recorder.write(argv[3], session.cycle_ms, [&](int axis, int encoder) { return sensors.place(axis, encoder); }, Part(scenario.around.part_x));
         if (failed != scenario.fails) throw std::runtime_error("The scenario did not end as expected");
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

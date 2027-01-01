@@ -1,6 +1,7 @@
-// Records both axes on every communication cycle and writes them as CSV.
+// Records both axes, the inputs, and the outputs on every communication cycle and writes them as CSV.
 #pragma once
 #include "device.hpp"
+#include "simulated_sensors.hpp"
 
 #include <LogApi.h>
 
@@ -44,6 +45,10 @@ public:
         open_ = true;
         device::check(settled([&] { return log_.SetMemoryLogOption(channel, &options); }), "SetMemoryLogOption");
         device::check(settled([&] { return log_.SetMemoryLog(channel, &input); }), "SetMemoryLog");
+        IOLogInput bits;
+        bits.inputIOAddress[0] = bits.outputIOAddress[0] = IOAddress(0, 0, 8);
+        bits.inputSize = bits.outputSize = 1;
+        device::check(settled([&] { return log_.SetMemoryLog(channel, &bits); }), "SetMemoryLog for I/O");
         device::check(settled([&] { return log_.StartMemoryLog(channel); }), "StartMemoryLog");
         reading_ = true;
         reader_ = std::thread([this] {
@@ -67,8 +72,8 @@ public:
         open_ = false;
     }
 
-    // x and z are coordinates of the controller. x_place and z_place are places on the machine.
-    void write(const std::filesystem::path& file, double cycle_ms, const Place& place) const {
+    // x and z are coordinates of the controller. x_place, z_place, part_x, and part_z are places on the machine.
+    void write(const std::filesystem::path& file, double cycle_ms, const Place& place, Part part) const {
         if (std::filesystem::exists(file)) throw std::runtime_error("The file exists: " + file.string());
         for (size_t i = 1; i < rows_.size(); ++i) {
             if (rows_[i].cycle != rows_[i - 1].cycle + 1) throw std::runtime_error("The log has a gap after cycle " + std::to_string(rows_[i - 1].cycle));
@@ -80,7 +85,7 @@ public:
                 csv << ',' << axis << '_' << field;
             }
         }
-        csv << '\n';
+        csv << ",suction,call_lamp,part_held,reset_button,part,part_x,part_z\n";
         for (const auto& row : rows_) {
             csv << row.cycle << ',' << cycle_ms;
             for (int i = 0; i < 2; ++i) {
@@ -88,7 +93,11 @@ public:
                 csv << ',' << a.commandPos << ',' << a.feedbackPos << ',' << a.commandVelocity << ',' << place(i, a.encoderFeedbackPos)
                     << ',' << a.homeSwitch << ',' << a.negativeLS << ',' << a.positiveLS << ',' << a.homeState << ',' << a.homeDone << ',' << a.opState;
             }
-            csv << '\n';
+            const auto bit = [](char byte, int number) { return byte >> number & 1; };
+            const int held = bit(row.input, device::PartHeld), reset = bit(row.input, device::ResetButton);
+            part.follow(held, reset, {place(device::X, row.axes[0].encoderFeedbackPos), place(device::Z, row.axes[1].encoderFeedbackPos)});
+            csv << ',' << bit(row.output, device::Suction) << ',' << bit(row.output, device::CallLamp) << ',' << held << ',' << reset
+                << ',' << part.exists() << ',' << (part.exists() ? part.x : 0) << ',' << (part.exists() ? part.z : 0) << '\n';
         }
         csv.close();
         if (!csv) throw std::runtime_error("Cannot write " + file.string());
@@ -96,7 +105,7 @@ public:
 
 private:
     using AxisData = std::remove_all_extents_t<decltype(wmx3Api::CoreMotionLogOutput::axisData)>;
-    struct Row { long long cycle; AxisData axes[2]; };
+    struct Row { long long cycle; AxisData axes[2]; char input, output; };
     static constexpr unsigned channel = 0;
     wmx3Api::Log log_;
     std::vector<Row> rows_;
@@ -118,11 +127,14 @@ private:
 
     void read() {
         auto data = std::make_unique<wmx3Api::CoreMotionLogOutput>();
-        wmx3Api::LogOutput* outputs[] = {data.get()};
+        auto bits = std::make_unique<wmx3Api::IOLogOutput>();
+        wmx3Api::LogOutput* outputs[] = {data.get(), bits.get()};
         do {
-            device::check(settled([&] { return log_.GetMemoryLogData(channel, outputs, 1); }), "GetMemoryLogData");
+            device::check(settled([&] { return log_.GetMemoryLogData(channel, outputs, 2); }), "GetMemoryLogData");
             if (data->overflowFlag) throw std::runtime_error("The memory log overflowed");
-            for (unsigned i = 0; i < data->count; ++i) rows_.push_back({data->cycleCounter[i], {data->axisData[i][0], data->axisData[i][1]}});
+            for (unsigned i = 0; i < data->count; ++i) {
+                rows_.push_back({data->cycleCounter[i], {data->axisData[i][0], data->axisData[i][1]}, bits->input[i][0], bits->output[i][0]});
+            }
         } while (data->count);
     }
 };
