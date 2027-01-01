@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has seventeen experiments: a box that the arm goes around without a stop (`arm/dodge_box.py`), a sphere with bumps (`arm/bumpy_sphere.py`), a path that is corrected with a distance sensor (`arm/follow_sphere.py`), a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has eighteen experiments: a box that moves toward the arm (`arm/moving_box.py`), a box that the arm goes around without a stop (`arm/dodge_box.py`), a sphere with bumps (`arm/bumpy_sphere.py`), a path that is corrected with a distance sensor (`arm/follow_sphere.py`), a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -289,6 +289,26 @@ ros2 run wmx_r2_observe record_cycles flow.csv 3    # then: python3 arm/dodge_bo
 The arguments of `dodge_box.py` are the seconds from the start of the motion to the box, `flow` or `stop`, the budget in seconds, and the number of busy programs. `dodge_to_rrd.py movensys-manipulator 0.8 <CSV file>` prints the values of a run.
 
 In ten runs each, `flow` never stopped and took 3.1 to 6.3 s from the box to the goal (median 4.5 s), and `stop` took 4.8 to 5.4 s (median 4.9 s). With a box after 1.1 s, or with 64 busy programs, `flow` always stopped first. The arm did not touch the box in any of these runs.
+
+## A box that moves
+
+`arm/moving_box.py` does the same with a box that moves toward the arm, and it keeps looking at the box. When the rest of the trajectory does not keep clear of the box, it plans again in the way described above. There are three ways to look at the box:
+
+- `once`: where the box was when it appeared.
+- `again`: where the box is now.
+- `ahead`: where the box will be at each moment. The program knows its speed. MoveIt 2 only plans around boxes that stand still, so it gets one large box around all places of the next second.
+
+Start the same programs as above, and `record_cycles` before each run. `6` is more than the arm stands still in most runs.
+
+```bash
+ros2 run wmx_r2_observe record_cycles again.csv 6    # then: python3 arm/moving_box.py 0.1 again
+ros2 run wmx_r2_observe record_cycles ahead.csv 6    # then: python3 arm/moving_box.py 0.1 ahead
+/opt/rerun-venv/bin/python arm/moving_to_rrd.py movensys-manipulator 0.1 again.csv ahead.csv moving.rrd
+```
+
+The arguments of `moving_box.py` are the speed of the box in m/s, `once`, `again` or `ahead`, the seconds from the start of the motion to the box (0.8), and the budget in seconds (0.3). `moving_to_rrd.py movensys-manipulator 0.1 <CSV file>` prints the values of a run. **Simulation only: the arm can go through the box.**
+
+The results are being measured again and are not here yet.
 
 ## Between two boxes
 
