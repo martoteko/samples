@@ -28,7 +28,7 @@ from move_arm import A, B, NAMES, READY, current, node
 
 MARGIN = 0.03  # Around the box, for MoveIt 2 [m].
 LEAD = 0.1  # A new goal or a cancel is sent this long before it must take effect [s]. 0.05 s of motion waits in the engine.
-TURN = 3.0  # Acceleration limit of the piece that joins the two trajectories [rad/s^2].
+SPEED, TURN = 1.05, 2.0  # Limits of the piece that joins the two trajectories [rad/s], [rad/s^2]. MoveIt 2 plans with 1 and 1.
 BRAKE = 2.0  # cancel_deceleration in seamless_trajectory.cpp [rad/s^2].
 seamless = ActionClient(node, FollowJointTrajectory, '/seamless/follow_joint_trajectory')
 
@@ -88,13 +88,15 @@ def join(state, path):
     """MoveIt 2 begins at rest, but the arm is moving. Leave out the beginning, and reach the rest of the path at its speed."""
     p, v, a = state
     q, w, b = (np.array([point[k] for point in path.points[1:-1]])[:, None] for k in (1, 2, 3))
-    h = np.arange(0.2, 1.5, 0.05)[:, None]  # All points of the path with all these times.
+    h = np.arange(0.2, 2.0, 0.05)[:, None]  # All points of the path with all these times.
     d, dv, da = q - p - v * h - a * h * h / 2, w - v - a * h, b - a
-    x = np.linspace(0, 1, 15)[:, None, None, None]
-    peak = np.abs(a + x * ((60 * d - 24 * dv * h + 3 * da * h * h) + x * ((-180 * d + 84 * dv * h - 12 * da * h * h)
-                  + x * (120 * d - 60 * dv * h + 10 * da * h * h))) / h**2).max(axis=(0, 3))
+    c3, c4, c5 = 10 * d - 4 * dv * h + da * h * h / 2, -15 * d + 7 * dv * h - da * h * h, 6 * d - 3 * dv * h + da * h * h / 2
+    x = np.linspace(0, 1, 21)[:, None, None, None]
+    speed = np.abs(v + x * (a * h + x * (3 * c3 + x * (4 * c4 + x * 5 * c5)) / h)).max(axis=(0, 3))
+    turn = np.abs(a + x * (6 * c3 + x * (12 * c4 + x * 20 * c5)) / h**2).max(axis=(0, 3))
+    good = (speed < SPEED) & (turn < TURN)
     found = []
-    for i, k in zip(*np.nonzero((peak < TURN) & (np.cumsum(peak < TURN, axis=1) == 1))):  # The shortest time for each point.
+    for i, k in zip(*np.nonzero(good & (np.cumsum(good, axis=1) == 1))):  # The shortest time for each point.
         seconds, rest = float(h[k, 0]), path.points[i + 1:]
         found.append(Curve([(0.0, *state)] + [(point[0] - rest[0][0] + seconds, *point[1:]) for point in rest]))
     for new in sorted(found, key=lambda curve: curve.times[-1]):
