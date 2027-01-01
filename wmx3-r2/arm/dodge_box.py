@@ -84,17 +84,18 @@ def plan(start, goal, until=None):
     return Curve(points)
 
 
-def join(state, path):
-    """MoveIt 2 begins at rest, but the arm is moving. Leave out the beginning, and reach the rest of the path at its speed."""
+def join(state, path, pace=1.0):
+    """MoveIt 2 begins at rest, but the arm is moving. Leave out the beginning, and reach the rest of the path at its speed.
+    With a pace of 2, everything is twice as fast, with four times the acceleration."""
     p, v, a = state
     q, w, b = (np.array([point[k] for point in path.points[1:-1]])[:, None] for k in (1, 2, 3))
-    h = np.arange(0.2, 2.0, 0.05)[:, None]  # All points of the path with all these times.
+    h = np.arange(0.2, 2.0, 0.05)[:, None] / pace  # All points of the path with all these times.
     d, dv, da = q - p - v * h - a * h * h / 2, w - v - a * h, b - a
     c3, c4, c5 = 10 * d - 4 * dv * h + da * h * h / 2, -15 * d + 7 * dv * h - da * h * h, 6 * d - 3 * dv * h + da * h * h / 2
     x = np.linspace(0, 1, 21)[:, None, None, None]
     speed = np.abs(v + x * (a * h + x * (3 * c3 + x * (4 * c4 + x * 5 * c5)) / h)).max(axis=(0, 3))
     turn = np.abs(a + x * (6 * c3 + x * (12 * c4 + x * 20 * c5)) / h**2).max(axis=(0, 3))
-    good = (speed < SPEED) & (turn < TURN)
+    good = (speed < SPEED * pace) & (turn < TURN * pace**2)
     found = []
     for i, k in zip(*np.nonzero(good & (np.cumsum(good, axis=1) == 1))):  # The shortest time for each point.
         seconds, rest = float(h[k, 0]), path.points[i + 1:]
@@ -111,9 +112,9 @@ def free(curve, seconds=None):
     return not any(hits(curve.at(t)[0]) for t in sorted(times, key=lambda t: abs(t - times[-1] / 2)))
 
 
-def brake(state):
+def brake(state, pace=1.0):
     """How seamless_trajectory slows down after a cancel."""
-    seconds = max(0.1, 1.5 * np.abs(state[1]).max() / BRAKE + 0.05)
+    seconds = max(0.1, 1.5 * np.abs(state[1]).max() / (BRAKE * pace**2) + 0.05 / pace)
     return Curve([(0.0, *state), (seconds, state[0] + state[1] * seconds / 2, np.zeros(6), np.zeros(6))])
 
 

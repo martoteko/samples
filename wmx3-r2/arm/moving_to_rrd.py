@@ -29,7 +29,7 @@ def center(speed, t):
     return BOX_CENTER + [0, speed * t, 0]
 
 
-def trace(path, links, speed):
+def trace(path, links, speed, delay=DELAY):
     with open(path, newline='') as f:
         rows = np.array([[float(x) for x in row] for row in list(csv.reader(f))[1:]])
     start = solve(np.array([0.33, 0.25, 0.25]), flange(READY)[1], READY) + [1.1, 0, 0, 0, 0, 0]  # As in moving_box.py.
@@ -37,7 +37,7 @@ def trace(path, links, speed):
     first = np.flatnonzero(~moving & (np.abs(rows[:, 1:7] - start).max(axis=1) < 1e-3))[-1]
     last = np.flatnonzero(moving)[-1]
     angles = rows[first:last + 2, 1:7]
-    seconds = np.arange(len(angles)) * CYCLE - DELAY
+    seconds = np.arange(len(angles)) * CYCLE - delay
     velocity, acceleration = (np.abs(np.diff(angles, n=n, axis=0)).max(axis=1) / CYCLE**n for n in (1, 2))
     gaps = np.array([distance(links, a, ((BOX_SIZE, center(speed, max(t, 0))),)) for a, t in zip(angles[::STEP], seconds[::STEP])])
     return {'seconds': seconds, 'angles': angles, 'velocity': np.r_[0, velocity], 'acceleration': np.r_[0, acceleration, 0], 'gaps': gaps,
