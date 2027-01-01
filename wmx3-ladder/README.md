@@ -21,7 +21,7 @@ Rust、CMake、C++17のコンパイラーとWMX3 3.7が必要です。
 ./build.sh
 ```
 
-Windowsでは、Rust（MSVC版）とVisual Studioの「C++によるデスクトップ開発」を入れ、PowerShellで実行します。普通のPowerShellで構いません。WMX3は `C:\Program Files\SoftServo` の `WMX3_37u0`、`WMX3` の順に探します。別の場所なら環境変数 `WMX3_ROOT` に設定してください。起動時と `check.py` でも使います。
+Windowsでは、Rust（MSVC版）とVisual Studioの「C++によるデスクトップ開発」（Windows SDKを含む）を入れ、PowerShellで実行します。普通のPowerShellで構いません。WMX3は `C:\Program Files\SoftServo` の `WMX3_37u0`、`WMX3` の順に探します。別の場所なら環境変数 `WMX3_ROOT` に設定してください。起動時と `check.py` でも使います。
 
 ```powershell
 .\build.ps1
@@ -90,6 +90,8 @@ C++を強制終了すると、エンジンと通信は動いたまま残りま�
 - ラダーの編集画面、運転中の回路の書き換え、変更の履歴と権限はありません。設定値の変更は再起動すると戻ります。
 - 両方とも通常のプロセスで、周期は保証されません。人を守る停止は安全回路で行います。
 - 通信が止まっていてもI/Oの読み書きは成功し、入力は0になります。停止ボタンはONで正常とし、`PEER_OK` も運転条件に入れています。
-- WindowsのWMX3とは未確認です。Wine上で、ラダーの単体テストと、WMX3なしの模擬（`--mock`）での画面操作だけを確かめました。`build.ps1` とMSVCでのビルドも未実行です。
 
-確認した環境：WMX3 3.7.0.0、Ubuntu 24.04（仮想マシン、x86_64）、Simulation。
+`check.py` の全9項目を、次の環境のSimulationで確認しました。
+
+- Linux：WMX3 3.7.0.0、Ubuntu 24.04（仮想マシン、x86_64）。繰り返し実行。
+- Windows：WMX3 3.7（`WMX3_37u0`）、Visual Studio 2022。1回実行。
