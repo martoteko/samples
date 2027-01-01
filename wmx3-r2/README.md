@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has sixteen experiments: a sphere with bumps (`arm/bumpy_sphere.py`), a path that is corrected with a distance sensor (`arm/follow_sphere.py`), a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has seventeen experiments: a box that the arm goes around without a stop (`arm/dodge_box.py`), a sphere with bumps (`arm/bumpy_sphere.py`), a path that is corrected with a distance sensor (`arm/follow_sphere.py`), a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -268,6 +268,25 @@ python3 arm/sudden_box.py slow.csv 0.57 2 0.03 0.3
 The arguments are the seconds from the start of the motion to the box, how to plan again (0: only stop, 1: leave it to MoveIt 2, 2: also make the margin smaller), the margin in meters, and the speed limit in rad/s.
 
 MoveIt 2 cancels the trajectory and WMX R2 calls `Stop`, which brakes at about the maximum acceleration of the trajectory. With the box at about 23 mm, the first command stops 12 to 14 mm inside it, and the second stops 8 mm before it and then goes around.
+
+## Around that box without a stop
+
+With a time in `header.stamp`, `seamless_trajectory` keeps the arm on the old goal until then and begins the new one at that time. `arm/dodge_box.py` uses this to plan while the arm is moving:
+
+1. Take the position and speed that the arm will have after the budget (0.3 s).
+2. Ask MoveIt 2 for trajectories from there, as many as fit in the time, and keep the shortest one. MoveIt 2 plans from rest, so the program leaves out the beginning of each plan and joins the rest to the moving arm.
+3. Ask MoveIt 2 whether the joining piece is free of the box, and send the trajectory 0.1 s before it begins.
+
+If the arm could not brake any more after the budget, or no plan is ready in time, it brakes at once and plans from there. **Simulation only: the arm can go through the box.** Build, start `./launch.sh arm`, `arm/moveit/moveit.launch.py` and the node, and start `record_cycles` in another terminal before each run:
+
+```bash
+ros2 run wmx_r2_observe seamless_trajectory
+ros2 run wmx_r2_observe record_cycles stop.csv 3    # then: python3 arm/dodge_box.py 0.8 stop
+ros2 run wmx_r2_observe record_cycles flow.csv 3    # then: python3 arm/dodge_box.py 0.8 flow
+/opt/rerun-venv/bin/python arm/dodge_to_rrd.py movensys-manipulator 0.8 stop.csv flow.csv dodge.rrd
+```
+
+The arguments of `dodge_box.py` are the seconds from the start of the motion to the box, `flow` or `stop`, the budget in seconds, and the number of busy programs. `dodge_to_rrd.py movensys-manipulator 0.8 <CSV file>` prints the values of a run.
 
 ## Between two boxes
 

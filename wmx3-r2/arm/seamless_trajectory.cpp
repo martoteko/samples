@@ -5,6 +5,7 @@
 // Velocities and accelerations are 0 when they are left out, so give them for the points on the way.
 // A new goal starts from the position, velocity and acceleration that the arm has at that moment: do not add a point for the
 // start, and count time_from_start from there. A goal that would exceed the limits is rejected, and the old one goes on.
+// With a time in header.stamp, the arm stays on the old goal until then, and time_from_start counts from that time.
 //
 // It can also follow a distance sensor. Publish the gap between the tool and the surface to /seamless/gap (std_msgs/msg/Float64)
 // in meters, above 0 when the tool is too far, and call /seamless/correct (std_srvs/srv/SetBool) during a goal. With true, the arm
@@ -106,6 +107,15 @@ struct Plan {
         segments.emplace_back(last, to, duration);
         last = to;
         seconds += duration;
+    }
+    // The part between two times. A piece of a polynomial of degree 5 is the one that meets its two ends.
+    void copy(const Plan& from, double begin, double end) {
+        double edge = 0;
+        for (const auto& segment : from.segments) {
+            edge += segment.seconds();
+            if (edge > begin + 1e-6 && edge < end - 1e-6) add(from.at(edge), edge - begin - seconds);
+        }
+        add(from.at(end), end - begin - seconds);
     }
     State at(double t) const {
         for (const auto& segment : segments) {
@@ -273,6 +283,17 @@ private:
         return s;
     }
 
+    // From the first cycle that is not in the engine yet to this time.
+    int cycles_until(const builtin_interfaces::msg::Time& stamp) {
+        unsigned int left = 0;  // When the arm stands still, the engine begins at once.
+        if (running_) {
+            CyclicBufferMultiAxisStatus status;
+            check(buffer_.GetStatus(&axes_, &status), "GetStatus");
+            left = status.status[0].remainCount;
+        }
+        return static_cast<int>(std::lround((rclcpp::Time(stamp, RCL_ROS_TIME) - get_clock()->now()).seconds() / cycle)) - static_cast<int>(left);
+    }
+
     rclcpp_action::GoalResponse accept(const rclcpp_action::GoalUUID& id, const Follow::Goal& goal) {
         std::lock_guard lock(mutex_);
         try {
@@ -286,6 +307,13 @@ private:
             // The first cycle that is not in the engine yet is where the new goal begins.
             Plan plan;
             plan.last = running_ ? plan_.at(queued_ * cycle) : now();
+            if (trajectory.header.stamp.sec != 0) {
+                const double wait = cycles_until(trajectory.header.stamp) * cycle;
+                if (wait < 0 || wait > 10) throw std::runtime_error("The start time is too early or too late");
+                if (wait > 0 && running_) plan.copy(plan_, queued_ * cycle, queued_ * cycle + wait);
+                else if (wait > 0) plan.add(plan.last, wait);
+            }
+            const double offset = plan.seconds;
             const auto value = [&](const std::vector<double>& values, int j) {
                 if (values.empty()) return 0.0;
                 if (values.size() != trajectory.joint_names.size() || !std::isfinite(values[column[j]])) throw std::runtime_error("Bad point");
@@ -299,7 +327,7 @@ private:
                     to.velocity[j] = value(point.velocities, j);
                     to.acceleration[j] = value(point.accelerations, j);
                 }
-                const double duration = rclcpp::Duration(point.time_from_start).seconds() - plan.seconds;
+                const double duration = rclcpp::Duration(point.time_from_start).seconds() + offset - plan.seconds;
                 if (duration < cycle) throw std::runtime_error("The times must rise from above 0");
                 plan.add(to, duration);
             }
