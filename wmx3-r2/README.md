@@ -371,6 +371,32 @@ python3 arm/two_boxes.py 0.25 1
 
 MoveIt 2 keeps a box after the program ends, so the program removes the upper box at the end. If you stop it by force, restart `moveit.launch.py`.
 
+## A plate that stays level
+
+`arm/level_plate.py` attaches a plate to the hand and lets MoveIt 2 carry it around the box. The plate stays level because of an orientation constraint on the path (`path_constraints`). **Simulation only: nothing holds the plate.** Start `./launch.sh arm` and `arm/moveit/moveit.launch.py` as above, then, each in its own terminal:
+
+```bash
+ros2 run wmx_r2_observe record_cycles level.csv 8
+python3 arm/level_plate.py 5 4
+```
+
+The arguments are the largest tilt in degrees (0: no condition), the number of plans that MoveIt 2 makes at the same time to return the shortest, and a number of tests. With a number of tests, the arm only goes to the start, and the program prints statistics of the plans.
+
+```bash
+/opt/rerun-venv/bin/python arm/level_to_rrd.py movensys-manipulator level.csv                    # prints the values
+/opt/rerun-venv/bin/python arm/level_to_rrd.py movensys-manipulator none.csv level.csv level.rrd # no condition, and level
+```
+
+| Tilt, plans at once | Plans found | Planning [s] | Motion [s] | Largest tilt [deg] |
+| --- | ---: | ---: | ---: | ---: |
+| no condition, 1 | 73 of 100 | 0.05 | 5.1 | 14 to 110 |
+| 5, 1 | 30 of 30 | 1.2 | 8.2 | 0.4 to 4.5 |
+| 5, 4 | 30 of 30 | 2.6 | 6.0 | 0.4 to 4.5 |
+| 10, 4 | 30 of 30 | 1.3 | 5.5 | 2.4 to 8.6 |
+| 2, 4 | 30 of 30 | 5.1 | 6.6 | 0.1 to 1.9 |
+
+The times are medians. MoveIt 2 checks the tolerance on each of two axes, so the program divides the tilt by the square root of 2. Without that, 17 of 30 plans for 5 degrees tilted more, up to 6.4 degrees. In ten runs on WMX3, the plate tilted 2.7 to 4.5 degrees, and 4.9 to 8.1 degrees with the acceleration included.
+
 ## From the command line to a program
 
 `move_axis.py` sends the same request as the `ros2 service call` above. Run it with `python3 move_axis.py` while `general` is running and the servo of axis 0 is on.

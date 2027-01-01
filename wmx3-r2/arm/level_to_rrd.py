@@ -1,0 +1,100 @@
+"""Show how much the plate tilted, from CSV files of record_cycles and level_plate.py.
+
+Usage: python level_to_rrd.py <movensys-manipulator directory> <CSV file> ...
+       python level_to_rrd.py <movensys-manipulator directory> <CSV without a condition> <CSV of a level plate> <new RRD file>
+       python level_to_rrd.py <movensys-manipulator directory> <CSV file> ... --csv <directory>
+The first form prints the values. The second form also makes a Rerun recording, and the third one a small CSV file for each file.
+Only the last motion counts. "felt" is the angle between the plate and what a thing on it feels as down: gravity and the acceleration.
+"""
+import csv
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from itertools import repeat
+from pathlib import Path
+
+import numpy as np
+
+from box_to_rrd import BOX_CENTER, BOX_SIZE, distance, surface
+from dodge_to_rrd import BLUE, CYCLE, GREEN, ORANGE, eye
+from kinematics import flange
+from model import ASSETS, log_arm
+
+STEP = 10  # Cycles between two samples.
+PLATE_SIZE, PLATE_CENTER = np.array([0.12, 0.12, 0.02]), np.array([0.0, 0.0, 0.03])  # As in level_plate.py.
+NAMES = 'No condition (orange)', 'Tilt of 5 deg or less (green)'
+
+
+def trace(path, links):
+    with open(path, newline='') as f:
+        rows = np.array([[float(x) for x in row if x] for row in list(csv.reader(f))[1:]])
+    still = np.flatnonzero(np.abs(rows[:, 7:13]).max(axis=1) < 1e-6)
+    last = np.flatnonzero(np.diff(still) > 1000)[-1]  # The last motion of more than a second.
+    angles = rows[still[last]:still[last + 1] + 1, 1:7][::STEP]
+    poses = [flange(a)[:2] for a in angles]
+    tips, down = np.array([p for p, _ in poses]), np.array([r[:, 2] for _, r in poses])
+    push = np.gradient(np.gradient(tips, axis=0), axis=0) / (STEP * CYCLE)**2 + [0, 0, 9.81]
+    between = lambda a, b: np.degrees(np.arccos(np.clip((a * b).sum(axis=1) / np.linalg.norm(a, axis=1) / np.linalg.norm(b, axis=1), -1, 1)))
+    corners = np.array(np.meshgrid(*(np.linspace(-s / 2, s / 2, 7) for s in PLATE_SIZE))).reshape(3, -1).T + PLATE_CENTER
+    outside = [np.abs(p + corners @ r.T - BOX_CENTER) - BOX_SIZE / 2 for p, r in poses]
+    return {'seconds': np.arange(len(angles)) * STEP * CYCLE, 'angles': angles, 'tips': tips, 'tilt': between(-down, np.array([[0, 0, 1.0]])),
+            'felt': between(-down, push), 'arm': np.array([distance(links, a) for a in angles]),
+            'plate': np.array([np.linalg.norm(np.maximum(o, 0), axis=1).min() for o in outside]) * 1000}
+
+
+def record(stream, model, runs):
+    import rerun as rr
+
+    end = max(run['seconds'][-1] for run in runs) + 0.5
+    for root, name, run, color in zip(('left', 'right'), NAMES, runs, (ORANGE, GREEN)):
+        times = np.arange(0, end, 0.02)
+        rows = np.minimum(np.arange(len(times)) * 2, len(run['angles']) - 1)
+        stream.log(root, rr.ViewCoordinates.RIGHT_HAND_Z_UP, static=True)
+        log_arm(stream, model, times, run['angles'][rows], root)
+        hand = root + '/link0' + ''.join(f'/link{i}' for i in range(1, 7))
+        stream.log(f'{hand}/plate', rr.Boxes3D(sizes=[PLATE_SIZE], centers=[PLATE_CENTER], colors=(225, 190, 60), fill_mode='solid'), static=True)
+        stream.log(f'{root}/box', rr.Boxes3D(sizes=[BOX_SIZE], centers=[BOX_CENTER], colors=BLUE, fill_mode='solid'), static=True)
+        stream.log(f'{root}/points', rr.Points3D(run['tips'][[0, -1]], radii=0.01, colors=(110, 115, 125), labels=['start', 'goal'], show_labels=True), static=True)
+        for i, t in zip(rows, times):
+            stream.set_time('time', duration=t)
+            stream.log(f'{root}/path', rr.LineStrips3D([run['tips'][:i + 2]], colors=color, radii=0.004))
+        stream.log(f'tilt/{root}', rr.SeriesLines(colors=color, names=name, widths=2.5), static=True)
+        stream.send_columns(f'tilt/{root}', indexes=[rr.TimeColumn('time', duration=run['seconds'])], columns=rr.Scalars.columns(scalars=run['tilt']))
+
+
+if __name__ == '__main__':
+    arguments = sys.argv[1:]
+    output = Path(arguments.pop()) if arguments and arguments[-1].endswith('.rrd') else None
+    directory = Path(arguments.pop()) if len(arguments) > 1 and arguments[-2] == '--csv' else None
+    if directory:
+        arguments.pop()
+    if len(arguments) < 2 or (output and len(arguments) != 3):
+        raise SystemExit(__doc__)
+    if output and output.exists():
+        raise SystemExit(f'Output exists: {output}')
+    model, paths = Path(arguments[0]), arguments[1:]
+    links = [surface(model / ASSETS / f'Link{i}.STL') for i in range(1, 7)]
+    with ProcessPoolExecutor() as pool:
+        runs = list(pool.map(trace, paths, repeat(links)))
+    for path, run in zip(paths, runs):
+        print(f"{Path(path).name}: {run['seconds'][-1]:.2f} s, tilt up to {run['tilt'].max():.1f} deg, felt up to {run['felt'].max():.1f} deg, "
+              f"nearest {run['arm'].min():.0f} mm (arm), {run['plate'].min():.0f} mm (plate)")
+        if directory:
+            with open(directory / f'arm-{Path(path).name}', 'x', newline='') as f:
+                writer = csv.writer(f)
+                writer.writerow(['time_s', *(f'joint{i}_rad' for i in range(1, 7)), 'tilt_deg', 'felt_tilt_deg', 'arm_to_box_mm', 'plate_to_box_mm'])
+                for i, t in enumerate(run['seconds']):
+                    writer.writerow([f'{t:.2f}', *(f'{a:.5f}' for a in run['angles'][i]), *(f'{run[key][i]:.2f}' for key in ('tilt', 'felt', 'arm', 'plate'))])
+    if output:
+        import rerun as rr
+        import rerun.blueprint as rrb
+
+        with rr.RecordingStream('wmx3-r2-arm-level') as stream:
+            stream.save(output)
+            record(stream, model, runs)
+            views = [rrb.Spatial3DView(origin=root, name=name, line_grid=rrb.LineGrid3D(spacing=0.1), eye_controls=eye())
+                     for root, name in zip(('left', 'right'), NAMES)]
+            stream.send_blueprint(rrb.Blueprint(
+                rrb.Vertical(rrb.Horizontal(*views), rrb.TimeSeriesView(origin='tilt', name='Tilt of the plate [deg]', plot_legend=rrb.PlotLegend(visible=False)),
+                             row_shares=[2, 1]),
+                rrb.TimePanel(state='collapsed', loop_mode='all'),
+                rrb.BlueprintPanel(state='collapsed'), rrb.SelectionPanel(state='collapsed')))
