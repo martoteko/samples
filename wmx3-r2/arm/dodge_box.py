@@ -131,6 +131,18 @@ def send(curve, begin=None):
     return handle if handle.accepted else None
 
 
+def brake_now(at, handle, lead=LEAD, pace=1.0):
+    """Brake as soon as the node accepts it. at(t) is the state of the arm at this time of the clock. Returns the trajectory, its begin and its handle."""
+    for _ in range(3):
+        begin = now() + lead
+        curve = brake(at(begin), pace)
+        accepted = send(curve, begin)
+        if accepted:
+            return curve, begin, accepted
+    wait(handle.cancel_goal_async())  # Then the node brakes without a trajectory from here.
+    raise SystemExit('The node rejected the trajectories that brake, so the goal was cancelled')
+
+
 def dodge(old, begin, goal, budget):
     """Go over to a new trajectory on the way. Returns the last trajectory that was accepted, and True if it leads to
     the goal, False if it brakes after the budget, or None if the arm must brake at once."""

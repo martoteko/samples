@@ -4,8 +4,8 @@ Usage: python3 reflex_box.py [pace] [blind | wait | brake] [stay | search]
 The defaults are 1, brake and search. With a pace of 2, the arm makes the same motion twice as fast, with four times the acceleration.
 The box appears at the same place, when the arm is at the same place (0.8 s after the start with a pace of 1).
 
-wait: go on for 0.3 s while MoveIt 2 plans, as in dodge_box.py. Brake only if there is no plan then, or at once if that would be too late.
-blind: the same without the second check, to show why it is there.
+wait: go on for 0.3 s while MoveIt 2 plans. Brake only if there is no plan then, or at once if that would be too late. dodge_box.py does this, too.
+blind: the same without the check whether it would be too late, to show why it is there.
 brake: brake at once, and go over to the first plan as soon as it is ready.
 stay: keep that plan until the goal.
 search: keep asking MoveIt 2 for plans on the way, and go over to every one that arrives earlier.
@@ -17,7 +17,7 @@ import time
 import numpy as np
 
 from avoid_box import BOX_CENTER, BOX_SIZE, add_box, avoid, hits, mover, remove_box
-from dodge_box import LEAD, MARGIN, Curve, brake, join, now, plan, seamless, send
+from dodge_box import LEAD, MARGIN, Curve, brake, brake_now, join, now, plan, seamless, send
 from kinematics import flange, solve
 from move_arm import A, B, READY, current
 
@@ -32,7 +32,8 @@ class Arm:
     def __init__(self, goal, pace):
         self.goal, self.pace, self.going = goal, pace, True
         self.curve, self.begin = self.plan(current()), now() + 0.2
-        if send(self.curve, self.begin) is None:
+        self.handle = send(self.curve, self.begin)
+        if self.handle is None:
             raise SystemExit('The first goal was rejected')
 
     def end(self):
@@ -47,9 +48,10 @@ class Arm:
 
     def take(self, curve, begin, going):
         """Go over to this trajectory at this time. False: too late."""
-        if now() > begin - SOON + 0.01 or send(curve, begin) is None:
+        handle = None if now() > begin - SOON + 0.01 else send(curve, begin)
+        if handle is None:
             return False
-        self.curve, self.begin, self.going = curve, begin, going
+        self.curve, self.begin, self.handle, self.going = curve, begin, handle, going
         return True
 
     def brake(self, begin):
@@ -60,8 +62,8 @@ class Arm:
         return path if np.abs(state[1]).max() < 1e-3 and np.abs(path.points[0][1] - state[0]).max() < 1e-3 else join(state, path, self.pace)
 
     def brake_now(self):
-        while not self.brake(now() + SOON):
-            pass
+        self.curve, self.begin, self.handle = brake_now(self.at, self.handle, SOON, self.pace)
+        self.going = False
 
     def blocked(self, step=0.1):
         """Does the arm come too close to the box on this trajectory?"""
@@ -80,7 +82,10 @@ def give_room(angles):
 def wait_for_plans(arm, switch, careful):
     """Stay on the trajectory until this time, and take the best plan so far."""
     state, old = arm.at(switch), (arm.curve, arm.begin)
-    arm.brake(switch)
+    if not arm.brake(switch):
+        arm.brake_now()
+        print('the node rejected the trajectory that brakes later')
+        return
     if careful and arm.blocked(0.05):
         arm.curve, arm.begin = old
         arm.brake_now()

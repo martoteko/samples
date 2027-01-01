@@ -14,7 +14,7 @@ import time
 import numpy as np
 
 from avoid_box import BOX_CENTER, BOX_SIZE, add_box, avoid, hits, mover, remove_box
-from dodge_box import LEAD, MARGIN, brake, join, now, plan, seamless, send
+from dodge_box import LEAD, MARGIN, brake, brake_now, join, now, plan, seamless, send
 from kinematics import flange, solve
 from move_arm import A, B, READY, current
 
@@ -61,7 +61,8 @@ def shape(box, start, switch):
 def run(goal, speed, mode, delay, budget):
     curve = plan(current(), goal)
     begin = now() + 0.2
-    if send(curve, begin) is None:
+    handle = send(curve, begin)
+    if handle is None:
         raise SystemExit('The first goal was rejected')
     box = Box(speed, mode, begin + delay)
     time.sleep(max(0, box.appears - now()))
@@ -75,17 +76,18 @@ def run(goal, speed, mode, delay, budget):
         rounds += 1
         switch = now() + budget
         state = curve.at(switch - begin)
-        old, old_begin = curve, begin
         if going:  # First of all, a trajectory that brakes. A plan that is ready in time takes its place.
-            curve, begin, going = brake(state), switch, False
-            send(curve, begin)
-            if not clear(curve, begin, box):  # Too close to go on while planning.
-                begin = now() + LEAD
-                curve = brake(old.at(begin - old_begin))
-                send(curve, begin)
+            old, old_begin, stop = curve, begin, brake(state)
+            accepted = send(stop, switch)
+            handle = accepted or handle
+            if accepted and clear(stop, switch, box):
+                curve, begin = stop, switch
+            else:  # Rejected, or too close to go on while planning.
+                curve, begin, handle = brake_now(lambda t: stop.at(t - switch) if accepted and t > switch else old.at(t - old_begin), handle)
                 switch = max(switch, begin + LEAD)
                 state = curve.at(switch - begin)
-                print(f'{now() - box.appears:.2f} s: brake at once')
+                print(f'{now() - box.appears:.2f} s: brake at once{"" if accepted else ", because the node rejected the first trajectory"}')
+            going = False
         shortest, tries = None, 0
         while now() < switch - LEAD:
             room = shape(box, state[0], switch)
@@ -95,8 +97,10 @@ def run(goal, speed, mode, delay, budget):
                 continue
             new = path if np.abs(state[1]).max() < 1e-3 else join(state, path)
             # Only the joining piece is checked here, to save time. The next look checks the rest.
-            if new and (shortest is None or new.times[-1] < shortest) and clear(new, switch, box, new.times[1], margin=room) and send(new, switch):
-                curve, begin, going, shortest, margin = new, switch, True, new.times[-1], room
+            if new and (shortest is None or new.times[-1] < shortest) and clear(new, switch, box, new.times[1], margin=room):
+                accepted = send(new, switch)
+                if accepted:
+                    curve, begin, handle, going, shortest, margin = new, switch, accepted, True, new.times[-1], room
         print(f'{now() - box.appears:.2f} s: {tries} plans, {"none in time" if shortest is None else f"{shortest:.2f} s to the goal, margin {margin * 1000:.0f} mm"}')
         time.sleep(max(0, switch - now()))  # The node keeps one trajectory that waits.
     print(f'{rounds} times planned, {begin + curve.times[-1] - box.appears:.2f} s from the box to the goal')

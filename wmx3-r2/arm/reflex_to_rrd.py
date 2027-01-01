@@ -1,7 +1,7 @@
 """Show how the arm reacted to the box, from CSV files of record_cycles and reflex_box.py.
 
 Usage: python reflex_to_rrd.py <movensys-manipulator directory> <pace> <CSV file> ...
-       python reflex_to_rrd.py <movensys-manipulator directory> <pace> <CSV "before"> <CSV "new"> <new RRD file>
+       python reflex_to_rrd.py <movensys-manipulator directory> <pace> <CSV of the left side> <CSV of the right side> <new RRD file>
        python reflex_to_rrd.py <movensys-manipulator directory> <pace> <CSV file> ... --csv <directory>
 The first form prints the values. The second form also makes a Rerun recording, and the third one a small CSV file for each file.
 The time is 0 when the box appears.
@@ -58,9 +58,9 @@ if __name__ == '__main__':
 
         with rr.RecordingStream('wmx3-r2-arm-reflex') as stream:
             stream.save(output)
-            record(stream, runs, 0, model, ('before', 'new'), step=10)
+            record(stream, runs, 0, model, ('wait without a check', 'brake first and keep looking'), step=10)
             views = [rrb.Spatial3DView(origin=root, name=name, line_grid=rrb.LineGrid3D(spacing=0.1), eye_controls=eye())
-                     for root, name in (('left', 'Before: go on for 0.3 s while planning'), ('right', 'New: brake first, keep looking for a better way'))]
+                     for root, name in (('left', 'Wait: go on for 0.3 s without a check'), ('right', 'Brake first, keep looking for a better way'))]
             stream.send_blueprint(rrb.Blueprint(
                 rrb.Vertical(
                     rrb.Horizontal(*views),

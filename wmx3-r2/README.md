@@ -277,7 +277,7 @@ With a time in `header.stamp`, `seamless_trajectory` keeps the arm on the old go
 2. Ask MoveIt 2 for trajectories from that place, as many as fit in the time. MoveIt 2 plans from rest, so the program leaves out the beginning of each plan and joins the rest to the moving arm.
 3. Ask MoveIt 2 whether the joining piece is free of the box, and send the trajectory for the same time. It takes the place of the one before. A shorter plan replaces it again.
 
-If the arm could not brake any more after the budget, it brakes at once. After a stop, the program plans from there. **Simulation only: the arm can go through the box.** Build, start `./launch.sh arm`, `arm/moveit/moveit.launch.py` and the node, and start `record_cycles` in another terminal before each run:
+If the arm could not brake any more after the budget, it brakes at once. The same happens in `moving_box.py` and `reflex_box.py` if the node rejects the trajectory that brakes; after three more rejections they cancel the goal, and the node brakes by itself. After a stop, the program plans from there. **Simulation only: the arm can go through the box.** Build, start `./launch.sh arm`, `arm/moveit/moveit.launch.py` and the node, and start `record_cycles` in another terminal before each run:
 
 ```bash
 ros2 run wmx_r2_observe seamless_trajectory
@@ -334,7 +334,7 @@ The first argument makes the same motion 1, 1.5 or 2 times as fast, with the squ
 
 ```bash
 /opt/rerun-venv/bin/python arm/reflex_to_rrd.py movensys-manipulator 2 reflex.csv
-/opt/rerun-venv/bin/python arm/reflex_to_rrd.py movensys-manipulator 2 before.csv reflex.csv reflex.rrd
+/opt/rerun-venv/bin/python arm/reflex_to_rrd.py movensys-manipulator 2 wait.csv reflex.csv reflex.rrd
 ```
 
 Seconds from the box to the goal in ten runs each (shortest, median, longest):
@@ -343,15 +343,15 @@ Seconds from the box to the goal in ten runs each (shortest, median, longest):
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | 2.7, 3.8, 6.8 | 2.9, 4.1, 5.3 | 3.0, 4.6, 6.0 | 2.6, 3.1, 3.5 | 2.7, 3.1, 3.7 |
 | 1.5 | 2.0, 3.1, 5.0 | 2.5, 3.1, 4.7 | 2.0, 3.2, 4.3 | 1.8, 2.2, 2.8 | 1.8, 2.0, 2.4 |
-| 2 | never arrived | 2.0, 2.6, 3.3 | 1.6, 2.2, 2.4 | 1.5, 1.7, 1.9 | 1.4, 1.6, 2.8 |
+| 2 | stuck in 26 of 30 | 2.0, 2.6, 3.3 | 1.6, 2.2, 2.4 | 1.5, 1.7, 1.9 | 1.4, 1.6, 2.8 |
 
-At a pace of 2, `blind` stopped 1 mm from the box in all ten runs. MoveIt 2 saw this as touching, and found no way out. `wait` noticed each time that 0.3 s would be too long, and braked at once. In the other 140 runs, the arm stayed at least 30 mm away.
+At a pace of 2, `blind` was measured 30 times. In 26 runs it stopped 1 mm from the box. MoveIt 2 saw this as touching, and found no way out. The other 4 runs found a plan before the stop and took 2.0 to 2.5 s, but 3 of them came within about 1 mm of the box. `wait` noticed each time that 0.3 s would be too long, and braked at once. In the other 140 runs, the arm stayed at least 30 mm away.
 
 The medians at a pace of 2. The spare time is how long it would take to touch the box at the present closing speed, at its shortest in each run:
 
 | | Time [s] | Nearest [mm] | Spare time [s] | Mean speed of the tip [m/s] |
 | --- | ---: | ---: | ---: | ---: |
-| `blind stay` | never arrived | 1 | 0.04 | 0.59 until the stop |
+| `blind stay` | stuck in 26 of 30 | 1 | 0.04 | 0.59 until the stop |
 | `wait stay` | 2.6 | 49 | 0.20 | 0.46 |
 | `brake stay` | 2.2 | 48 | 0.16 | 0.58 |
 | `wait search` | 1.7 | 45 | 0.15 | 0.60 |
