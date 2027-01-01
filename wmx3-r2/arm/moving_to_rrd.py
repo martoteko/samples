@@ -49,16 +49,17 @@ def show(path, run):
           f"at {run['after'].argmin() * STEP * CYCLE:.2f} s, up to {run['velocity'].max():.2f} rad/s, {run['acceleration'].max():.1f} rad/s^2", flush=True)
 
 
-def record(stream, runs, speed, model):
+def record(stream, runs, speed, model, names=('where the box is now', 'where the box will be'), step=20):
+    """One pose every step cycles. The goal is where the second run ends."""
     import rerun as rr
 
     end = max(run['seconds'][-1] for run in runs) + 0.5
-    for root, name, run, color in zip(('left', 'right'), ('where the box is now', 'where the box will be'), runs, (ORANGE, GREEN)):
-        times = np.arange(run['seconds'][0], end, 0.02)
-        rows = np.minimum(np.arange(len(times)) * 20, len(run['angles']) - 1)
+    for root, name, run, color in zip(('left', 'right'), names, runs, (ORANGE, GREEN)):
+        times = np.arange(run['seconds'][0], end, step * CYCLE)
+        rows = np.minimum(np.arange(len(times)) * step, len(run['angles']) - 1)
         stream.log(root, rr.ViewCoordinates.RIGHT_HAND_Z_UP, static=True)
         log_arm(stream, model, times, run['angles'][rows], root)
-        stream.log(f'{root}/points', rr.Points3D(run['tips'][[0, -1]], radii=0.012, colors=(110, 115, 125), labels=['start', 'goal'], show_labels=True), static=True)
+        stream.log(f'{root}/points', rr.Points3D(np.array([run['tips'][0], runs[1]['tips'][-1]]), radii=0.012, colors=(110, 115, 125), labels=['start', 'goal'], show_labels=True), static=True)
         for i, t in zip(rows, times):
             stream.set_time('time', duration=t)
             stream.log(f'{root}/path', rr.LineStrips3D([run['tips'][:i // STEP + 2]], colors=color, radii=0.004))
