@@ -273,11 +273,11 @@ MoveIt 2 cancels the trajectory and WMX R2 calls `Stop`, which brakes at about t
 
 With a time in `header.stamp`, `seamless_trajectory` keeps the arm on the old goal until then and begins the new one at that time. `arm/dodge_box.py` uses this to plan while the arm is moving:
 
-1. Take the position and speed that the arm will have after the budget (0.3 s).
-2. Ask MoveIt 2 for trajectories from there, as many as fit in the time, and keep the shortest one. MoveIt 2 plans from rest, so the program leaves out the beginning of each plan and joins the rest to the moving arm.
-3. Ask MoveIt 2 whether the joining piece is free of the box, and send the trajectory 0.1 s before it begins.
+1. Take the position and speed that the arm will have after the budget (0.3 s), and send a trajectory that brakes from there. The arm now stops even if the rest takes too long.
+2. Ask MoveIt 2 for trajectories from that place, as many as fit in the time. MoveIt 2 plans from rest, so the program leaves out the beginning of each plan and joins the rest to the moving arm.
+3. Ask MoveIt 2 whether the joining piece is free of the box, and send the trajectory for the same time. It takes the place of the one before. A shorter plan replaces it again.
 
-If the arm could not brake any more after the budget, or no plan is ready in time, it brakes at once and plans from there. **Simulation only: the arm can go through the box.** Build, start `./launch.sh arm`, `arm/moveit/moveit.launch.py` and the node, and start `record_cycles` in another terminal before each run:
+If the arm could not brake any more after the budget, it brakes at once. After a stop, the program plans from there. **Simulation only: the arm can go through the box.** Build, start `./launch.sh arm`, `arm/moveit/moveit.launch.py` and the node, and start `record_cycles` in another terminal before each run:
 
 ```bash
 ros2 run wmx_r2_observe seamless_trajectory
@@ -287,6 +287,8 @@ ros2 run wmx_r2_observe record_cycles flow.csv 3    # then: python3 arm/dodge_bo
 ```
 
 The arguments of `dodge_box.py` are the seconds from the start of the motion to the box, `flow` or `stop`, the budget in seconds, and the number of busy programs. `dodge_to_rrd.py movensys-manipulator 0.8 <CSV file>` prints the values of a run.
+
+In ten runs each, `flow` never stopped and took 3.1 to 6.3 s from the box to the goal (median 4.5 s), and `stop` took 4.8 to 5.4 s (median 4.9 s). With a box after 1.1 s, or with 64 busy programs, `flow` always stopped first. The arm did not touch the box in any of these runs.
 
 ## Between two boxes
 
