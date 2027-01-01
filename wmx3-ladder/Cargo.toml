@@ -1,0 +1,18 @@
+[package]
+name = "wmx3-ladder"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+# Without this feature only the mock backend is built, and no SDK is needed.
+wmx3 = ["dep:cc"]
+
+[dependencies]
+ctrlc = { version = "3", features = ["termination"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny_http = "0.12"
+
+[build-dependencies]
+cc = { version = "1", optional = true }

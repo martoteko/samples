@@ -1,0 +1,226 @@
+{
+  "title": "クランプして運ぶ装置",
+  "scan_ms": 10,
+  "peer_timeout_ms": 200,
+  "areas": {"inputs": {"at": 0, "size": 1}, "outputs": {"at": 0, "size": 1}, "to_machine": {"at": 2048, "size": 16}, "from_machine": {"at": 2112, "size": 16}},
+  "tags": [
+    {"name": "START", "addr": "X0.0", "comment": "起動ボタン"},
+    {"name": "STOP_OK", "addr": "X0.1", "comment": "停止ボタン（押すとOFF）"},
+    {"name": "PART", "addr": "X0.2", "comment": "部品あり"},
+    {"name": "CLAMPED", "addr": "X0.3", "comment": "クランプ確認センサー"},
+    {"name": "RESET", "addr": "X0.4", "comment": "異常リセットボタン"},
+    {"name": "CLAMP", "addr": "Y0.0", "comment": "クランプ"},
+    {"name": "LAMP_RUN", "addr": "Y0.1", "comment": "運転中ランプ"},
+    {"name": "LAMP_ALARM", "addr": "Y0.2", "comment": "異常ランプ"},
+    {"name": "MOVE_REQ", "addr": "M2052.0", "comment": "移動要求"},
+    {"name": "MACHINE_RESET", "addr": "M2052.1", "comment": "装置アプリの異常リセット"},
+    {"name": "TARGET", "addr": "MD2056", "comment": "目標位置"},
+    {"name": "SPEED", "addr": "MD2060", "comment": "速度"},
+    {"name": "READY", "addr": "M2116.0", "comment": "軸の準備完了"},
+    {"name": "BUSY", "addr": "M2116.1", "comment": "移動中"},
+    {"name": "MOVE_DONE", "addr": "M2116.2", "comment": "移動完了"},
+    {"name": "MACHINE_ERROR", "addr": "M2116.3", "comment": "装置アプリの異常"},
+    {"name": "ERROR_CODE", "addr": "MD2120", "comment": "異常番号"},
+    {"name": "POSITION", "addr": "MD2124", "comment": "現在位置"},
+    {"name": "PEER_OK", "kind": "peer_ok", "comment": "装置アプリが応答中"},
+    {"name": "RUN", "kind": "relay", "comment": "運転中"},
+    {"name": "ALARM", "kind": "relay", "comment": "異常"},
+    {"name": "STEP_CLAMP", "kind": "relay", "comment": "工程1 クランプ"},
+    {"name": "STEP_GO", "kind": "relay", "comment": "工程2 加工位置へ"},
+    {"name": "STEP_WORK", "kind": "relay", "comment": "工程3 加工"},
+    {"name": "STEP_BACK", "kind": "relay", "comment": "工程4 戻り"},
+    {"name": "STEP_REMOVE", "kind": "relay", "comment": "工程5 取り出し待ち"},
+    {"name": "T_SETTLE", "kind": "timer", "comment": "クランプ安定待ち"},
+    {"name": "T_WORK", "kind": "timer", "comment": "加工時間"},
+    {"name": "T_CLAMP_NG", "kind": "timer", "comment": "クランプ確認の時間切れ"},
+    {"name": "COUNT", "kind": "counter", "comment": "生産数"}
+  ],
+  "rungs": [
+    {
+      "id": "run", "comment": "運転。停止ボタン、異常、装置アプリの停止で切れる",
+      "when": { "all": [
+        { "any": [
+          {"id": "c1", "op": "no", "tag": "START"},
+          {"id": "c2", "op": "no", "tag": "RUN"}
+        ] },
+        {"id": "c3", "op": "no", "tag": "STOP_OK"},
+        {"id": "c4", "op": "nc", "tag": "ALARM"},
+        {"id": "c5", "op": "no", "tag": "PEER_OK"},
+        {"id": "c6", "op": "no", "tag": "READY"}
+      ] },
+      "then": [
+        {"id": "o7", "op": "out", "tag": "RUN"}
+      ]
+    },
+    {
+      "id": "begin", "comment": "部品があればクランプから始める",
+      "when": { "all": [
+        {"id": "c8", "op": "no", "tag": "RUN"},
+        {"id": "c9", "op": "no", "tag": "PART"},
+        {"id": "c10", "op": "nc", "tag": "STEP_CLAMP"},
+        {"id": "c11", "op": "nc", "tag": "STEP_GO"},
+        {"id": "c12", "op": "nc", "tag": "STEP_WORK"},
+        {"id": "c13", "op": "nc", "tag": "STEP_BACK"},
+        {"id": "c14", "op": "nc", "tag": "STEP_REMOVE"},
+        {"id": "c15", "op": "nc", "tag": "MOVE_DONE"}
+      ] },
+      "then": [
+        {"id": "o16", "op": "set", "tag": "STEP_CLAMP"}
+      ]
+    },
+    {
+      "id": "settle", "comment": "クランプしてから安定するまで待つ",
+      "when": { "all": [
+        {"id": "c17", "op": "no", "tag": "STEP_CLAMP"},
+        {"id": "c18", "op": "no", "tag": "CLAMPED"}
+      ] },
+      "then": [
+        {"id": "o19", "op": "ton", "tag": "T_SETTLE", "preset": {"value": 300, "min": 0, "max": 5000}}
+      ]
+    },
+    {
+      "id": "go", "comment": "加工位置へ",
+      "when": { "all": [
+        {"id": "c20", "op": "no", "tag": "RUN"},
+        {"id": "c21", "op": "no", "tag": "STEP_CLAMP"},
+        {"id": "c22", "op": "no", "tag": "T_SETTLE"}
+      ] },
+      "then": [
+        {"id": "o23", "op": "mov", "from": 1000, "to": "TARGET"},
+        {"id": "o24", "op": "rst", "tag": "STEP_CLAMP"},
+        {"id": "o25", "op": "set", "tag": "STEP_GO"}
+      ]
+    },
+    {
+      "id": "arrived", "comment": "着いたら加工",
+      "when": { "all": [
+        {"id": "c26", "op": "no", "tag": "STEP_GO"},
+        {"id": "c27", "op": "no", "tag": "MOVE_DONE"}
+      ] },
+      "then": [
+        {"id": "o28", "op": "rst", "tag": "STEP_GO"},
+        {"id": "o29", "op": "set", "tag": "STEP_WORK"}
+      ]
+    },
+    {
+      "id": "work", "comment": "加工時間",
+      "when": { "all": [
+        {"id": "c30", "op": "no", "tag": "RUN"},
+        {"id": "c31", "op": "no", "tag": "STEP_WORK"}
+      ] },
+      "then": [
+        {"id": "o32", "op": "ton", "tag": "T_WORK", "preset": {"value": 500, "min": 100, "max": 10000}}
+      ]
+    },
+    {
+      "id": "back", "comment": "加工が済んだら戻る",
+      "when": { "all": [
+        {"id": "c33", "op": "no", "tag": "STEP_WORK"},
+        {"id": "c34", "op": "no", "tag": "T_WORK"},
+        {"id": "c35", "op": "nc", "tag": "MOVE_DONE"}
+      ] },
+      "then": [
+        {"id": "o36", "op": "mov", "from": 0, "to": "TARGET"},
+        {"id": "o37", "op": "rst", "tag": "STEP_WORK"},
+        {"id": "o38", "op": "set", "tag": "STEP_BACK"}
+      ]
+    },
+    {
+      "id": "returned", "comment": "戻ったら1個完成",
+      "when": { "all": [
+        {"id": "c39", "op": "no", "tag": "STEP_BACK"},
+        {"id": "c40", "op": "no", "tag": "MOVE_DONE"}
+      ] },
+      "then": [
+        {"id": "o41", "op": "rst", "tag": "STEP_BACK"},
+        {"id": "o42", "op": "set", "tag": "STEP_REMOVE"},
+        {"id": "o43", "op": "ctu", "tag": "COUNT", "preset": {"value": 10, "min": 1, "max": 9999}}
+      ]
+    },
+    {
+      "id": "removed", "comment": "部品が取り出されたら次へ",
+      "when": { "all": [
+        {"id": "c44", "op": "no", "tag": "STEP_REMOVE"},
+        {"id": "c45", "op": "nc", "tag": "PART"}
+      ] },
+      "then": [
+        {"id": "o46", "op": "rst", "tag": "STEP_REMOVE"}
+      ]
+    },
+    {
+      "id": "speed", "comment": "速度は常に同じ",
+      "when": {"all": []},
+      "then": [
+        {"id": "o47", "op": "mov", "from": 1000, "to": "SPEED"}
+      ]
+    },
+    {
+      "id": "move", "comment": "C++の装置アプリに移動を頼む。切れると減速停止",
+      "when": { "all": [
+        {"id": "c48", "op": "no", "tag": "RUN"},
+        { "any": [
+          {"id": "c49", "op": "no", "tag": "STEP_GO"},
+          {"id": "c50", "op": "no", "tag": "STEP_BACK"}
+        ] }
+      ] },
+      "then": [
+        {"id": "o51", "op": "out", "tag": "MOVE_REQ"}
+      ]
+    },
+    {
+      "id": "clamp", "comment": "クランプ",
+      "when": { "any": [
+        {"id": "c52", "op": "no", "tag": "STEP_CLAMP"},
+        {"id": "c53", "op": "no", "tag": "STEP_GO"},
+        {"id": "c54", "op": "no", "tag": "STEP_WORK"},
+        {"id": "c55", "op": "no", "tag": "STEP_BACK"}
+      ] },
+      "then": [
+        {"id": "o56", "op": "out", "tag": "CLAMP"}
+      ]
+    },
+    {
+      "id": "clamp_ng", "comment": "クランプ確認が来ない",
+      "when": { "all": [
+        {"id": "c57", "op": "no", "tag": "RUN"},
+        {"id": "c58", "op": "no", "tag": "STEP_CLAMP"},
+        {"id": "c59", "op": "nc", "tag": "CLAMPED"}
+      ] },
+      "then": [
+        {"id": "o60", "op": "ton", "tag": "T_CLAMP_NG", "preset": {"value": 2000, "min": 500, "max": 10000}}
+      ]
+    },
+    {
+      "id": "alarm", "comment": "異常",
+      "when": { "any": [
+        {"id": "c61", "op": "no", "tag": "T_CLAMP_NG"},
+        {"id": "c62", "op": "no", "tag": "MACHINE_ERROR"}
+      ] },
+      "then": [
+        {"id": "o63", "op": "set", "tag": "ALARM"}
+      ]
+    },
+    {
+      "id": "reset", "comment": "異常リセット",
+      "when": {"id": "c64", "op": "no", "tag": "RESET"},
+      "then": [
+        {"id": "o65", "op": "rst", "tag": "ALARM"},
+        {"id": "o66", "op": "out", "tag": "MACHINE_RESET"}
+      ]
+    },
+    {
+      "id": "lamp_run", "comment": "",
+      "when": {"id": "c67", "op": "no", "tag": "RUN"},
+      "then": [
+        {"id": "o68", "op": "out", "tag": "LAMP_RUN"}
+      ]
+    },
+    {
+      "id": "lamp_alarm", "comment": "",
+      "when": {"id": "c69", "op": "no", "tag": "ALARM"},
+      "then": [
+        {"id": "o70", "op": "out", "tag": "LAMP_ALARM"}
+      ]
+    }
+  ]
+}

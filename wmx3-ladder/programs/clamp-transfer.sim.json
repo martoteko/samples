@@ -1,0 +1,4 @@
+{
+  "initially_on": ["STOP_OK"],
+  "follow": [{ "input": "CLAMPED", "output": "CLAMP", "delay_ms": 200 }]
+}
