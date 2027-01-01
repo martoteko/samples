@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Runs both applications against the WMX3 Simulation and checks the whole path.
 
-Usage: python3 check.py [WMX3 directory]     (Linux, after ./build.sh; nothing else may use the engine)
+Usage: python3 check.py [WMX3 directory]     (after build.sh or build.ps1; nothing else may use the engine)
 """
 import json, os, re, signal, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
-sdk = sys.argv[1] if len(sys.argv) > 1 else "/opt/wmx3"
+windows = os.name == "nt"
+sdk = sys.argv[1] if len(sys.argv) > 1 else os.environ.get(
+    "WMX3_ROOT", r"C:\Program Files\SoftServo\WMX3" if windows else "/opt/wmx3")
+ladder_exe = here / ("target/release/wmx3-ladder.exe" if windows else "target/release/wmx3-ladder")
+machine_exe = here / ("build/machine/Release/machine.exe" if windows else "build/machine/machine")
 port = 8124
-running = []
+running, killed = [], set()
 logs = Path(tempfile.mkdtemp(prefix="wmx3-ladder-"))
 program_path = here / "programs/clamp-transfer.json"
 
@@ -23,25 +27,39 @@ def call(path, body=None):
 
 def launch(name, *command):
     log = open(logs / f"{name}.log", "a")
-    return subprocess.Popen(command, stdout=log, stderr=log, env={**os.environ, "WMX3_ROOT": sdk})
+    # On Windows, only a process in its own group can get Ctrl+Break.
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0
+    return subprocess.Popen(command, stdout=log, stderr=log, env={**os.environ, "WMX3_ROOT": sdk}, creationflags=flags)
+
+
+def finish(process):
+    """Asks for a normal exit."""
+    process.send_signal(signal.CTRL_BREAK_EVENT if windows else signal.SIGTERM)
+    return process.wait(20)
+
+
+def kill(process):
+    killed.add(process)
+    process.kill()
+    process.wait()
 
 
 def ladder(path=program_path):
-    return launch("ladder", here / "target/release/wmx3-ladder", "run", path, "--sim",
+    return launch("ladder", ladder_exe, "run", path, "--sim",
                   here / "programs/clamp-transfer.sim.json", "--port", str(port))
 
 
 def machine(*options):
-    return launch("machine", here / "build/machine/machine", *options, sdk)
+    return launch("machine", machine_exe, *options, sdk)
 
 
 def variant(tag, value):
     """The same program with another constant for its first MOV to the tag."""
-    program = json.loads(program_path.read_text())
+    program = json.loads(program_path.read_text(encoding="utf-8"))
     move = next(o for r in program["rungs"] for o in r["then"] if o["op"] == "mov" and o["to"] == tag)
     move["from"] = value
     path = logs / f"{tag}-{value}.json"
-    path.write_text(json.dumps(program))
+    path.write_text(json.dumps(program), encoding="utf-8")
     return path
 
 
@@ -67,7 +85,7 @@ def until(what, test, seconds=8):
                 return
         except OSError:
             pass  # The server is not up yet.
-        if any(p.poll() not in (None, 0, -signal.SIGKILL) for p in running):
+        if any(p.poll() not in (None, 0) for p in running if p not in killed):
             raise AssertionError(f"{what}: an application ended, see {logs}")
         time.sleep(0.005)
     raise AssertionError(f"{what}: not within {seconds} s. {brief()}")
@@ -167,7 +185,7 @@ try:
 
     turn("PART", True)
     until("moving", lambda: number("POSITION") > 200)
-    l.kill(); l.wait()
+    kill(l)
     time.sleep(1)
     l = ladder(); running.append(l)
     until("machine fault", lambda: bit("PEER_OK") and bit("MACHINE_ERROR"))
@@ -180,25 +198,25 @@ try:
     finish_part(1)
     passed(f"ladder killed while moving: axis stopped at {at}, no restart by itself")
 
-    l.kill(); l.wait()
+    kill(l)
     l = ladder(variant("SPEED", 200)); running.append(l)
     until("slow ladder", lambda: bit("PEER_OK") and bit("READY"))
     start_part()
     until("moving", lambda: number("POSITION") > 100)
     at = number("POSITION")
-    m.kill(); m.wait()
+    kill(m)
     begin = time.monotonic()
     until("ladder notices", lambda: not bit("RUN"), 3)
     noticed = time.monotonic() - begin
     time.sleep(2)
     m = machine("--take-over"); running.append(m)
     until("machine again", lambda: bit("PEER_OK") and bit("READY"), 30)
-    left = re.search(r"left at ([\d.]+), (\w+)", (logs / "machine.log").read_text())
+    left = re.search(r"left at ([\d.]+), (\w+)", (logs / "machine.log").read_text(encoding="utf-8"))
     assert left and left[2] == "idle" and at < float(left[1]) < 600, left
     assert still() and not bit("RUN")
     passed(f"machine application killed at {at}, speed 200: the ladder noticed in {noticed:.2f} s, "
            f"the engine stopped the axis at {float(left[1]):.0f}")
-    l.kill(); l.wait()
+    kill(l)
 
     l = ladder(variant("TARGET", 5000)); running.append(l)
     until("machine ready", lambda: bit("PEER_OK") and bit("READY"), 30)
@@ -207,20 +225,17 @@ try:
     assert number("ERROR_CODE") == -1 and number("POSITION") == 0
     passed("target 5000 refused by the C++ side")
 
-    m.send_signal(signal.SIGTERM)
-    assert m.wait(20) == 0
+    assert finish(m) == 0
     until("PEER_OK off", lambda: not bit("PEER_OK"), 2)
     s = call("state")
-    l.terminate()
-    assert l.wait(10) == 0
+    assert finish(l) == 0
     passed("normal exit of both")
     print(f"     scans {s['scans']}, longest scan {s['max_scan_us']} us, longest interval {s['max_gap_us']} us")
 finally:
     for p in running:
         if p.poll() is None:
-            p.terminate()  # The machine application stops the axis and communication.
             try:
-                p.wait(15)
+                finish(p)  # The machine application stops the axis and communication.
             except subprocess.TimeoutExpired:
                 p.kill()
     print("Logs:", logs)

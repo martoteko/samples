@@ -307,6 +307,9 @@ int main(int argc, char** argv) {
     }
     std::signal(SIGINT, [](int) { quit = true; });
     std::signal(SIGTERM, [](int) { quit = true; });
+#ifdef SIGBREAK
+    std::signal(SIGBREAK, [](int) { quit = true; });  // Windows: Ctrl+Break, also used by check.py.
+#endif
     try {
         Machine machine(sdk, take_over);
         std::cout << "Communicating. Waiting for the ladder." << std::endl;

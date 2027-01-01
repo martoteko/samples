@@ -21,6 +21,12 @@ Rust、CMake、C++17のコンパイラーとWMX3 3.7が必要です。
 ./build.sh
 ```
 
+Windowsでは、Rust（MSVC版）とVisual Studio 2022のC++を入れ、PowerShellで実行します。WMX3が既定の場所になければ、ディレクトリを引数で渡します。
+
+```powershell
+.\build.ps1
+```
+
 2つの端末で1つずつ起動します。順番はどちらが先でも構いません。
 
 ```bash
@@ -31,12 +37,14 @@ Rust、CMake、C++17のコンパイラーとWMX3 3.7が必要です。
 ./target/release/wmx3-ladder run programs/clamp-transfer.json --sim programs/clamp-transfer.sim.json
 ```
 
+Windowsの実行ファイルは `build\machine\Release\machine.exe` と `target\release\wmx3-ladder.exe` です。
+
 `http://127.0.0.1:8123/` を開き、「部品あり」をON、「起動ボタン」をONにしてOFFに戻すと動きます。1個終わったら「部品あり」をOFFにします。
 「クランプ確認センサー」を「OFF固定」にして運転すると、センサーの故障を試せます。止まっている工程の接点やコイルを選ぶと、原因の接点が赤枠になります。
 
 WMX3がなくても、画面とラダーだけなら `cargo run -- run programs/clamp-transfer.json --sim programs/clamp-transfer.sim.json --mock` で試せます。軸の動きは簡単な模擬です。
 
-通し試験は `python3 check.py` で行います（Linux、約30秒）。ほかのアプリがエンジンを使っていないときに実行してください。
+通し試験は `python3 check.py` で行います（約30秒。WindowsもPython 3で同じ）。ほかのアプリがエンジンを使っていないときに実行してください。
 
 ## 分担
 
@@ -82,6 +90,6 @@ C++を強制終了すると、エンジンと通信は動いたまま残りま�
 - ラダーの編集画面、運転中の回路の書き換え、変更の履歴と権限はありません。設定値の変更は再起動すると戻ります。
 - 両方とも通常のプロセスで、周期は保証されません。人を守る停止は安全回路で行います。
 - 通信が止まっていてもI/Oの読み書きは成功し、入力は0になります。停止ボタンはONで正常とし、`PEER_OK` も運転条件に入れています。
-- Windows版は未確認です。ビルド設定は用意し、WMX3を除いたRustの型検査だけ通しています。
+- WindowsのWMX3とは未確認です。Wine上で、ラダーの単体テストと、WMX3なしの模擬（`--mock`）での画面操作だけを確かめました。`build.ps1` とMSVCでのビルドも未実行です。
 
 確認した環境：WMX3 3.7.0.0、Ubuntu 24.04（仮想マシン、x86_64）、Simulation。

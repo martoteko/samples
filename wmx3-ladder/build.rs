@@ -31,7 +31,13 @@ fn wmx3() {
     for lib in libs {
         println!("cargo:rustc-link-lib={lib}");
     }
-    if !windows {
+    if windows {
+        // Put the SDK's DLL next to the executable: OUT_DIR is <profile>/build/<package>/..., below the profile.
+        let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+        let profile = std::env::var("PROFILE").unwrap();
+        let target = out.ancestors().find(|p| p.ends_with(&profile)).expect("target directory");
+        std::fs::copy(format!("{sdk}/lib/IMDll.dll"), target.join("IMDll.dll")).expect("copy IMDll.dll");
+    } else {
         println!("cargo:rustc-link-arg=-Wl,-rpath,{sdk}/lib");
     }
 }
