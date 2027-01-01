@@ -73,12 +73,8 @@ def carry(goal, tilt, attempts, move=True):
     return result.planned_trajectory.joint_trajectory if result.error_code.val == MoveItErrorCodes.SUCCESS else None
 
 
-def show(name, values, digits):
-    print(f'{name}: {min(values):.{digits}f} to {max(values):.{digits}f}, median {np.median(values):.{digits}f}')
-
-
-if __name__ == '__main__':
-    tilt, attempts, count = (kind(text) for kind, text in zip((float, int, int), sys.argv[1:] + ['5', '4', '0'][len(sys.argv) - 1:]))
+def to_start():
+    """Take the plate, go to the start, and tell MoveIt 2 about the box. Returns the joint angles of the goal."""
     mover.wait_for_server()
     down = flange(READY)[1]
     a, b = solve(A, down, READY), solve(B, down, READY)
@@ -89,6 +85,16 @@ if __name__ == '__main__':
     hold_plate()
     avoid(a)
     add_box('box', BOX_SIZE + 2 * MARGIN, BOX_CENTER)
+    return b
+
+
+def show(name, values, digits):
+    print(f'{name}: {min(values):.{digits}f} to {max(values):.{digits}f}, median {np.median(values):.{digits}f}')
+
+
+if __name__ == '__main__':
+    tilt, attempts, count = (kind(text) for kind, text in zip((float, int, int), sys.argv[1:] + ['5', '4', '0'][len(sys.argv) - 1:]))
+    b = to_start()
     waits, seconds, tilts = [], [], []
     while len(waits) < (count or 20):
         begin = time.time()

@@ -1,9 +1,11 @@
-"""Show how much the plate tilted, from CSV files of record_cycles and level_plate.py.
+"""Show how much the plate tilted, from CSV files of record_cycles and level_plate.py or level_smooth.py.
 
 Usage: python level_to_rrd.py <movensys-manipulator directory> <CSV file> ...
        python level_to_rrd.py <movensys-manipulator directory> <CSV without a condition> <CSV of a level plate> <new RRD file>
+       python level_to_rrd.py <movensys-manipulator directory> <CSV of a plan> <CSV of a round path> --speed <new RRD file>
        python level_to_rrd.py <movensys-manipulator directory> <CSV file> ... --csv <directory>
-The first form prints the values. The second form also makes a Rerun recording, and the third one a small CSV file for each file.
+The first form prints the values. The second form also makes a Rerun recording with the tilt, and the third one with the speed of the hand.
+The last form makes a small CSV file for each file.
 Only the last motion counts. The printed values use every cycle (1 ms), and the files hold every tenth one. "felt" is the angle between
 the plate and what a thing at the center of its upper side feels as down: gravity and the acceleration of that point.
 """
@@ -23,7 +25,9 @@ from model import ASSETS, log_arm
 STEP = 10  # Cycles between two samples in the files.
 PLATE_SIZE, PLATE_CENTER = np.array([0.12, 0.12, 0.02]), np.array([0.0, 0.0, 0.03])  # As in level_plate.py.
 TOP = PLATE_CENTER - [0, 0, PLATE_SIZE[2] / 2]  # The hand points down, so the upper side is the one near the flange.
-NAMES = 'No condition (orange)', 'Tilt of 5 deg or less (green)'
+# The names of the two arms, the name of the plot, and its values.
+TILT = ('No condition (orange)', 'Tilt of 5 deg or less (green)'), 'Tilt of the plate [deg]', 'tilt'
+SPEED = ('Plan of MoveIt 2 (orange)', 'Rounded off (green)'), 'Speed of the hand [m/s]', 'speed'
 
 
 def trace(path, links):
@@ -39,7 +43,8 @@ def trace(path, links):
     between = lambda a, b: np.degrees(np.arccos(np.clip((a * b).sum(axis=1) / np.linalg.norm(a, axis=1) / np.linalg.norm(b, axis=1), -1, 1)))
     corners = np.array(np.meshgrid(*(np.linspace(-s / 2, s / 2, 7) for s in PLATE_SIZE))).reshape(3, -1).T + PLATE_CENTER
     outside = [np.abs(p + corners @ r.T - BOX_CENTER) - BOX_SIZE / 2 for p, r in poses]
-    every = {'angles': angles, 'tips': tips, 'tilt': between(-down, np.array([[0, 0, 1.0]])), 'felt': felt(TOP),
+    every = {'angles': angles, 'tips': tips, 'speed': np.linalg.norm(np.gradient(tips, axis=0), axis=1) / CYCLE,
+             'tilt': between(-down, np.array([[0, 0, 1.0]])), 'felt': felt(TOP),
              'plate': np.array([np.linalg.norm(np.maximum(o, 0), axis=1).min() for o in outside]) * 1000}
     edge = max(felt(TOP + [x, y, 0]).max() for x in (-PLATE_SIZE[0] / 2, PLATE_SIZE[0] / 2) for y in (-PLATE_SIZE[1] / 2, PLATE_SIZE[1] / 2))
     run = {key: value[::STEP] for key, value in every.items()}
@@ -47,11 +52,12 @@ def trace(path, links):
                   'most': (every['tilt'].max(), every['felt'].max(), edge, every['plate'].min())}
 
 
-def record(stream, model, runs):
+def record(stream, model, runs, view):
     import rerun as rr
 
+    names, _, key = view
     end = max(run['seconds'][-1] for run in runs) + 0.5
-    for root, name, run, color in zip(('left', 'right'), NAMES, runs, (ORANGE, GREEN)):
+    for root, name, run, color in zip(('left', 'right'), names, runs, (ORANGE, GREEN)):
         times = np.arange(0, end, 0.02)
         rows = np.minimum(np.arange(len(times)) * 2, len(run['angles']) - 1)
         stream.log(root, rr.ViewCoordinates.RIGHT_HAND_Z_UP, static=True)
@@ -63,13 +69,15 @@ def record(stream, model, runs):
         for i, t in zip(rows, times):
             stream.set_time('time', duration=t)
             stream.log(f'{root}/path', rr.LineStrips3D([run['tips'][:i + 2]], colors=color, radii=0.004))
-        stream.log(f'tilt/{root}', rr.SeriesLines(colors=color, names=name, widths=2.5), static=True)
-        stream.send_columns(f'tilt/{root}', indexes=[rr.TimeColumn('time', duration=run['seconds'])], columns=rr.Scalars.columns(scalars=run['tilt']))
+        stream.log(f'{key}/{root}', rr.SeriesLines(colors=color, names=name, widths=2.5), static=True)
+        stream.send_columns(f'{key}/{root}', indexes=[rr.TimeColumn('time', duration=run['seconds'])], columns=rr.Scalars.columns(scalars=run[key]))
 
 
 if __name__ == '__main__':
     arguments = sys.argv[1:]
     output = Path(arguments.pop()) if arguments and arguments[-1].endswith('.rrd') else None
+    view = SPEED if '--speed' in arguments else TILT
+    arguments = [a for a in arguments if a != '--speed']
     directory = Path(arguments.pop()) if len(arguments) > 1 and arguments[-2] == '--csv' else None
     if directory:
         arguments.pop()
@@ -96,11 +104,11 @@ if __name__ == '__main__':
 
         with rr.RecordingStream('wmx3-r2-arm-level') as stream:
             stream.save(output)
-            record(stream, model, runs)
+            record(stream, model, runs, view)
             views = [rrb.Spatial3DView(origin=root, name=name, line_grid=rrb.LineGrid3D(spacing=0.1), eye_controls=eye())
-                     for root, name in zip(('left', 'right'), NAMES)]
+                     for root, name in zip(('left', 'right'), view[0])]
             stream.send_blueprint(rrb.Blueprint(
-                rrb.Vertical(rrb.Horizontal(*views), rrb.TimeSeriesView(origin='tilt', name='Tilt of the plate [deg]', plot_legend=rrb.PlotLegend(visible=False)),
+                rrb.Vertical(rrb.Horizontal(*views), rrb.TimeSeriesView(origin=view[2], name=view[1], plot_legend=rrb.PlotLegend(visible=False)),
                              row_shares=[2, 1]),
                 rrb.TimePanel(state='collapsed', loop_mode='all'),
                 rrb.BlueprintPanel(state='collapsed'), rrb.SelectionPanel(state='collapsed')))

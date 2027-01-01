@@ -397,6 +397,23 @@ The arguments are the largest tilt in degrees (0: no condition), the number of p
 
 The times are medians. MoveIt 2 checks the tolerance on each of two axes, so the program divides the tilt by the square root of 2. Without that, 17 of 30 plans for 5 degrees tilted more, up to 6.4 degrees. In ten runs on WMX3, the plate tilted 2.7 to 4.5 degrees. With the acceleration at the center of its upper side included, it was 5.0 to 8.1 degrees, and up to 9.2 degrees at the corners. These values use every cycle (1 ms); the CSV files of `--csv` hold every tenth one.
 
+### Without corners
+
+The plan of MoveIt 2 has one or two corners, where the arm almost stops. `arm/level_smooth.py` rounds them off. It averages the path of MoveIt 2 as positions and headings of the hand, which keeps the plate level, lets MoveIt 2 check the new path for collisions, and chooses new times within 1 rad/s and 1 rad/s^2. It takes the arguments of `level_plate.py`:
+
+```bash
+ros2 run wmx_r2_observe record_cycles round.csv 15
+python3 arm/level_smooth.py 5 4
+```
+
+With a CSV file from `level_to_rrd.py --csv`, it rounds off the path in that file. `--speed` makes a recording with the speed of the hand:
+
+```bash
+/opt/rerun-venv/bin/python arm/level_to_rrd.py movensys-manipulator level.csv round.csv --speed round.rrd
+```
+
+Of 30 plans, 28 could be rounded off. The median motion time went down from 5.8 to 5.1 s; 2 of the 28 became 2 % longer. The calculation took 1 s (median). In ten runs on WMX3, the plate tilted 0.01 degrees or less, and 1.7 to 3.8 degrees with the acceleration included. WMX3 connects the points with a spline, and the acceleration of a joint was up to 1.2 rad/s^2, as with the plans of MoveIt 2 (up to 1.3). A path that leads the hand close to the space above the base cannot be rounded off, because the hand cannot point straight down there. The program then asks for another plan.
+
 ## From the command line to a program
 
 `move_axis.py` sends the same request as the `ros2 service call` above. Run it with `python3 move_axis.py` while `general` is running and the servo of axis 0 is on.
