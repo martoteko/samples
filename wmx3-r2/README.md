@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has sixteen experiments: a sphere with bumps (`arm/bumpy_sphere.py`), a path that is corrected with a distance sensor (`arm/follow_sphere.py`), a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has nineteen experiments: a reaction like that of a person, which slows down first and keeps looking for a better way (`arm/reflex_box.py`), a box that moves toward the arm (`arm/moving_box.py`), a box that the arm goes around without a stop (`arm/dodge_box.py`), a sphere with bumps (`arm/bumpy_sphere.py`), a path that is corrected with a distance sensor (`arm/follow_sphere.py`), a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -268,6 +268,94 @@ python3 arm/sudden_box.py slow.csv 0.57 2 0.03 0.3
 The arguments are the seconds from the start of the motion to the box, how to plan again (0: only stop, 1: leave it to MoveIt 2, 2: also make the margin smaller), the margin in meters, and the speed limit in rad/s.
 
 MoveIt 2 cancels the trajectory and WMX R2 calls `Stop`, which brakes at about the maximum acceleration of the trajectory. With the box at about 23 mm, the first command stops 12 to 14 mm inside it, and the second stops 8 mm before it and then goes around.
+
+## Around that box without a stop
+
+With a time in `header.stamp`, `seamless_trajectory` keeps the arm on the old goal until then and begins the new one at that time. `arm/dodge_box.py` uses this to plan while the arm is moving:
+
+1. Take the position and speed that the arm will have after the budget (0.3 s), and send a trajectory that brakes from there. The arm now stops even if the rest takes too long.
+2. Ask MoveIt 2 for trajectories from that place, as many as fit in the time. MoveIt 2 plans from rest, so the program leaves out the beginning of each plan and joins the rest to the moving arm.
+3. Ask MoveIt 2 whether the joining piece is free of the box, and send the trajectory for the same time. It takes the place of the one before. A shorter plan replaces it again.
+
+If the arm could not brake any more after the budget, it brakes at once. The same happens in `moving_box.py` and `reflex_box.py` if the node rejects the trajectory that brakes; after three more rejections they cancel the goal, and the node brakes by itself. After a stop, the program plans from there. **Simulation only: the arm can go through the box.** Build, start `./launch.sh arm`, `arm/moveit/moveit.launch.py` and the node, and start `record_cycles` in another terminal before each run:
+
+```bash
+ros2 run wmx_r2_observe seamless_trajectory
+ros2 run wmx_r2_observe record_cycles stop.csv 3    # then: python3 arm/dodge_box.py 0.8 stop
+ros2 run wmx_r2_observe record_cycles flow.csv 3    # then: python3 arm/dodge_box.py 0.8 flow
+/opt/rerun-venv/bin/python arm/dodge_to_rrd.py movensys-manipulator 0.8 stop.csv flow.csv dodge.rrd
+```
+
+The arguments of `dodge_box.py` are the seconds from the start of the motion to the box, `flow` or `stop`, the budget in seconds, and the number of busy programs. `dodge_to_rrd.py movensys-manipulator 0.8 <CSV file>` prints the values of a run.
+
+In ten runs each, `flow` never stopped and took 3.1 to 6.3 s from the box to the goal (median 4.5 s), and `stop` took 4.8 to 5.4 s (median 4.9 s). With a box after 1.1 s, or with 64 busy programs, `flow` always stopped first. The arm did not touch the box in any of these runs.
+
+## A box that moves
+
+`arm/moving_box.py` does the same with a box that moves toward the arm, and it keeps looking at the box. When the rest of the trajectory does not keep clear of the box, it plans again in the way described above. There are three ways to look at the box:
+
+- `once`: where the box was when it appeared.
+- `again`: where the box is now.
+- `ahead`: where the box will be at each moment. The program knows its speed. MoveIt 2 only plans around boxes that stand still, so it gets one large box around all places of the next second.
+
+Start the same programs as above, and `record_cycles` before each run. `6` is more than the arm stands still in most runs.
+
+```bash
+ros2 run wmx_r2_observe record_cycles again.csv 6    # then: python3 arm/moving_box.py 0.1 again
+ros2 run wmx_r2_observe record_cycles ahead.csv 6    # then: python3 arm/moving_box.py 0.1 ahead
+/opt/rerun-venv/bin/python arm/moving_to_rrd.py movensys-manipulator 0.1 again.csv ahead.csv moving.rrd
+```
+
+The arguments of `moving_box.py` are the speed of the box in m/s, `once`, `again` or `ahead`, the seconds from the start of the motion to the box (0.8), and the budget in seconds (0.3). `moving_to_rrd.py movensys-manipulator 0.1 <CSV file>` prints the values of a run. **Simulation only: the arm can go through the box.**
+
+In how many of ten runs the arm touched the box, which appeared 0.8 s after the start:
+
+| Speed of the box | `once` | `again` | `ahead` |
+| ---: | ---: | ---: | ---: |
+| 50 mm/s | 0 | 0 | 0 |
+| 100 mm/s | 7 | 7 | 0 |
+| 200 mm/s | 8 | 10 | 0 |
+| 400 mm/s | 5 | 0 | 0 |
+| 800 mm/s | 0 | 0 | 0 |
+
+With `again`, the box comes closer while the program plans, and hits the arm while it brakes or just after it stopped. At 400 mm/s it passed 3 to 5 mm away. At 800 mm/s it is gone before the arm gets there.
+
+## Slow down first, and keep looking
+
+`arm/reflex_box.py` takes two ideas from how a person reacts to a box. `brake` slows down at once and goes over to the first plan, and `search` keeps asking MoveIt 2 for plans on the way and takes every one that arrives at least 0.1 s earlier. Start the same programs as for `dodge_box.py`, and `record_cycles` before each run:
+
+```bash
+ros2 run wmx_r2_observe record_cycles reflex.csv 4    # then: python3 arm/reflex_box.py 2 brake search
+```
+
+The first argument makes the same motion 1, 1.5 or 2 times as fast, with the square of that in acceleration. `blind`, `wait` or `brake` is what the arm does when the box appears, and `stay` or `search` what it does afterwards. **Simulation only: the arm can go through the box.**
+
+`arm/reflex_to_rrd.py` prints the values of a run, or makes a recording of five runs at the same pace (`blind stay`, `wait stay`, `brake stay`, `wait search` and `brake search`, in this order):
+
+```bash
+/opt/rerun-venv/bin/python arm/reflex_to_rrd.py movensys-manipulator 2 reflex.csv
+/opt/rerun-venv/bin/python arm/reflex_to_rrd.py movensys-manipulator 2 wait.csv check.csv brake.csv check-search.csv brake-search.csv reflex.rrd
+```
+
+Seconds from the box to the goal in ten runs each (shortest, median, longest):
+
+| Pace | `blind stay` | `wait stay` | `brake stay` | `wait search` | `brake search` |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2.7, 3.8, 6.8 | 2.9, 4.1, 5.3 | 3.0, 4.6, 6.0 | 2.6, 3.1, 3.5 | 2.7, 3.1, 3.7 |
+| 1.5 | 2.0, 3.1, 5.0 | 2.5, 3.1, 4.7 | 2.0, 3.2, 4.3 | 1.8, 2.2, 2.8 | 1.8, 2.0, 2.4 |
+| 2 | stuck in 26 of 30 | 2.0, 2.6, 3.3 | 1.6, 2.2, 2.4 | 1.5, 1.7, 1.9 | 1.4, 1.6, 2.8 |
+
+At a pace of 2, `blind` was measured 30 times. In 26 runs it stopped 1 mm from the box. MoveIt 2 saw this as touching, and found no way out. The other 4 runs found a plan before the stop and took 2.0 to 2.5 s, but 3 of them came within about 1 mm of the box. `wait` noticed each time that 0.3 s would be too long, and braked at once. In the other 140 runs, the arm stayed at least 30 mm away.
+
+The medians at a pace of 2. The spare time is how long it would take to touch the box at the present closing speed, at its shortest in each run:
+
+| | Time [s] | Nearest [mm] | Spare time [s] | Mean speed of the tip [m/s] |
+| --- | ---: | ---: | ---: | ---: |
+| `blind stay` | stuck in 26 of 30 | 1 | 0.04 | 0.59 until the stop |
+| `wait stay` | 2.6 | 49 | 0.20 | 0.46 |
+| `brake stay` | 2.2 | 48 | 0.16 | 0.58 |
+| `wait search` | 1.7 | 45 | 0.15 | 0.60 |
+| `brake search` | 1.6 | 50 | 0.16 | 0.68 |
 
 ## Between two boxes
 

@@ -5,6 +5,7 @@
 // Velocities and accelerations are 0 when they are left out, so give them for the points on the way.
 // A new goal starts from the position, velocity and acceleration that the arm has at that moment: do not add a point for the
 // start, and count time_from_start from there. A goal that would exceed the limits is rejected, and the old one goes on.
+// With a time in header.stamp, the arm stays on the old goal until then, and time_from_start counts from that time.
 //
 // It can also follow a distance sensor. Publish the gap between the tool and the surface to /seamless/gap (std_msgs/msg/Float64)
 // in meters, above 0 when the tool is too far, and call /seamless/correct (std_srvs/srv/SetBool) during a goal. With true, the arm
@@ -106,6 +107,15 @@ struct Plan {
         segments.emplace_back(last, to, duration);
         last = to;
         seconds += duration;
+    }
+    // The part between two times. A piece of a polynomial of degree 5 is the one that meets its two ends.
+    void copy(const Plan& from, double begin, double end) {
+        double edge = 0;
+        for (const auto& segment : from.segments) {
+            edge += segment.seconds();
+            if (edge > begin + 1e-6 && edge < end - 1e-6) add(from.at(edge), edge - begin - seconds);
+        }
+        add(from.at(end), end - begin - seconds);
     }
     State at(double t) const {
         for (const auto& segment : segments) {
@@ -227,7 +237,9 @@ public:
 
 private:
     // The whole trajectory is in the engine.
-    bool planned() const { return queued_ * cycle >= plan_.seconds; }
+    bool planned() const { return queued_ >= total(); }
+    // Cycles of the trajectory. The small number keeps a rounding error from adding one.
+    int total() const { return static_cast<int>(std::ceil(plan_.seconds / cycle - 1e-6)); }
 
     void measured(double gap) {
         std::lock_guard lock(mutex_);
@@ -273,6 +285,17 @@ private:
         return s;
     }
 
+    // From the first cycle that is not in the engine yet to this time.
+    int cycles_until(const builtin_interfaces::msg::Time& stamp) {
+        unsigned int left = 0;  // When the arm stands still, the engine begins at once.
+        if (running_) {
+            CyclicBufferMultiAxisStatus status;
+            check(buffer_.GetStatus(&axes_, &status), "GetStatus");
+            left = status.status[0].remainCount;
+        }
+        return static_cast<int>(std::lround((rclcpp::Time(stamp, RCL_ROS_TIME) - get_clock()->now()).seconds() / cycle)) - static_cast<int>(left);
+    }
+
     rclcpp_action::GoalResponse accept(const rclcpp_action::GoalUUID& id, const Follow::Goal& goal) {
         std::lock_guard lock(mutex_);
         try {
@@ -286,6 +309,13 @@ private:
             // The first cycle that is not in the engine yet is where the new goal begins.
             Plan plan;
             plan.last = running_ ? plan_.at(queued_ * cycle) : now();
+            if (trajectory.header.stamp.sec != 0) {
+                const double wait = cycles_until(trajectory.header.stamp) * cycle;
+                if (wait < 0 || wait > 10) throw std::runtime_error("The start time is too early or too late");
+                if (wait > 0 && running_) plan.copy(plan_, queued_ * cycle, queued_ * cycle + wait);
+                else if (wait > 0) plan.add(plan.last, wait);
+            }
+            const double offset = plan.seconds;
             const auto value = [&](const std::vector<double>& values, int j) {
                 if (values.empty()) return 0.0;
                 if (values.size() != trajectory.joint_names.size() || !std::isfinite(values[column[j]])) throw std::runtime_error("Bad point");
@@ -299,7 +329,7 @@ private:
                     to.velocity[j] = value(point.velocities, j);
                     to.acceleration[j] = value(point.accelerations, j);
                 }
-                const double duration = rclcpp::Duration(point.time_from_start).seconds() - plan.seconds;
+                const double duration = rclcpp::Duration(point.time_from_start).seconds() + offset - plan.seconds;
                 if (duration < cycle) throw std::runtime_error("The times must rise from above 0");
                 plan.add(to, duration);
             }
@@ -344,9 +374,8 @@ private:
         CyclicBufferMultiAxisStatus status;
         check(buffer_.GetStatus(&axes_, &status), "GetStatus");
         const unsigned int left = status.status[0].remainCount;
-        const int total = static_cast<int>(std::ceil(plan_.seconds / cycle));
         int count = lead_ - static_cast<int>(left);
-        if (shift_.still()) count = std::min(count, total - queued_);
+        if (shift_.still()) count = std::min(count, total() - queued_);
         if (count <= 0) return left;
         commands_.resize(count);
         for (int i = 0; i < count; ++i) {
@@ -378,27 +407,35 @@ private:
         s.position = corrected;
     }
 
-    // Slow down along the present direction. All joints use the same time, so that the strongest one stays inside cancel_deceleration.
+    // Slow down from the present speed and acceleration. All joints use the same time, so that the strongest one stays inside
+    // cancel_deceleration. If the arm accelerates or brakes harder than that already, its present acceleration is the limit.
     void slow_down() {
         const State from = plan_.at(queued_ * cycle);
-        for (double seconds = 0.1;; seconds += 0.05) {
-            Plan plan;
-            plan.last = from;
-            State to;
-            for (int j = 0; j < joints; ++j) to.position[j] = from.position[j] + from.velocity[j] * seconds / 2;
-            plan.add(to, seconds);
-            try {
-                plan.verify(cancel_deceleration);
-            } catch (const std::exception&) {
-                if (seconds < 5) continue;
+        double present = cancel_deceleration;
+        for (double a : from.acceleration) present = std::max(present, std::abs(a) + 1e-6);
+        for (const double limit : {present, max_acceleration}) {
+            for (double seconds = 0.1; seconds < 3; seconds += 0.05) {
+                Plan plan;
+                plan.last = from;
+                State to;
+                // With this distance, the speed is a polynomial of degree 3, which does not swing.
+                for (int j = 0; j < joints; ++j)
+                    to.position[j] = from.position[j] + from.velocity[j] * seconds / 2 + from.acceleration[j] * seconds * seconds / 12;
+                plan.add(to, seconds);
+                try {
+                    plan.verify(limit);
+                } catch (const std::exception&) {
+                    continue;
+                }
+                plan_ = plan;
+                queued_ = 0;
+                place_ = 0;
+                shift_.forget();
+                stopping_ = true;
+                return;
             }
-            plan_ = plan;
-            queued_ = 0;
-            place_ = 0;
-            shift_.forget();
-            stopping_ = true;
-            return;
         }
+        throw std::runtime_error("No way to slow down");  // Then the engine stops the arm.
     }
 
     void finish(const std::shared_ptr<Handle>& handle, int code, const std::string& text) {
