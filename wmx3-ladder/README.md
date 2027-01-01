@@ -21,7 +21,7 @@ Rust、CMake、C++17のコンパイラーとWMX3 3.7が必要です。
 ./build.sh
 ```
 
-Windowsでは、Rust（MSVC版）とVisual Studio 2022のC++を入れ、PowerShellで実行します。WMX3が既定の場所になければ、ディレクトリを引数で渡します。
+Windowsでは、Rust（MSVC版）とVisual Studioの「C++によるデスクトップ開発」を入れ、PowerShellで実行します。普通のPowerShellで構いません。WMX3は `C:\Program Files\SoftServo` の `WMX3_37u0`、`WMX3` の順に探します。別の場所なら環境変数 `WMX3_ROOT` に設定してください。起動時と `check.py` でも使います。
 
 ```powershell
 .\build.ps1

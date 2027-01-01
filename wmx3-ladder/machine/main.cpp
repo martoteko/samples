@@ -294,7 +294,7 @@ private:
 
 int main(int argc, char** argv) {
 #ifdef _WIN32
-    std::string sdk = "C:\\Program Files\\SoftServo\\WMX3";
+    std::string sdk = "C:\\Program Files\\SoftServo\\WMX3_37u0";
 #else
     std::string sdk = "/opt/wmx3";
 #endif

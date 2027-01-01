@@ -12,12 +12,19 @@ fn wmx3() {
     println!("cargo:rerun-if-changed=shim/wmx_shim.cpp");
     let windows = std::env::var("CARGO_CFG_WINDOWS").is_ok();
     let sdk = std::env::var("WMX3_ROOT").unwrap_or_else(|_| {
-        if windows { r"C:\Program Files\SoftServo\WMX3".into() } else { "/opt/wmx3".into() }
+        if windows { r"C:\Program Files\SoftServo\WMX3_37u0".into() } else { "/opt/wmx3".into() }
     });
     let include = std::path::Path::new(&sdk).join("include");
     assert!(include.join("WMX3Api.h").exists(), "WMX3 SDK not found in {sdk}. Set WMX3_ROOT.");
 
-    cc::Build::new().cpp(true).std("c++17").file("shim/wmx_shim.cpp")
+    let msvc = std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "msvc");
+    let mut build = cc::Build::new();
+    if msvc {
+        build.flag("/EHsc");
+        // The other samples also give WMX3 a larger stack than the 1 MB default.
+        println!("cargo:rustc-link-arg=/STACK:8388608");
+    }
+    build.cpp(true).std("c++17").file("shim/wmx_shim.cpp")
         .include(&include).warnings(false).compile("wmx_shim");
 
     println!("cargo:rustc-link-search=native={sdk}/lib");

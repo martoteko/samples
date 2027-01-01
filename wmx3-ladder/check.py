@@ -9,7 +9,7 @@ from pathlib import Path
 here = Path(__file__).resolve().parent
 windows = os.name == "nt"
 sdk = sys.argv[1] if len(sys.argv) > 1 else os.environ.get(
-    "WMX3_ROOT", r"C:\Program Files\SoftServo\WMX3" if windows else "/opt/wmx3")
+    "WMX3_ROOT", r"C:\Program Files\SoftServo\WMX3_37u0" if windows else "/opt/wmx3")
 ladder_exe = here / ("target/release/wmx3-ladder.exe" if windows else "target/release/wmx3-ladder")
 machine_exe = here / ("build/machine/Release/machine.exe" if windows else "build/machine/machine")
 port = 8124

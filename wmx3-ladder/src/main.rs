@@ -62,7 +62,7 @@ fn run(program: Program, options: &[String]) -> Result<(), String> {
     #[cfg(feature = "wmx3")]
     {
         let sdk = std::env::var("WMX3_ROOT").unwrap_or_else(|_| {
-            if cfg!(windows) { r"C:\Program Files\SoftServo\WMX3".into() } else { "/opt/wmx3".into() }
+            if cfg!(windows) { r"C:\Program Files\SoftServo\WMX3_37u0".into() } else { "/opt/wmx3".into() }
         });
         serve(Runtime::new(program, wmx::Wmx::open(&sdk)?, sim)?, port)
     }
