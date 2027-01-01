@@ -4,7 +4,8 @@ Usage: python3 dodge_box.py [seconds from the start of the motion to the box] [f
 The defaults are 1.2, flow, 0.3 and 0. The box is at the same place every time. "stop" brakes first and plans then.
 
 The arm stays on its trajectory while MoveIt 2 plans from the place where the arm will be after the budget. The new trajectory begins
-there, with the speed of the arm. Without a plan that is ready and free of the box in time, the arm brakes, and plans from there.
+there, with the speed of the arm. Before it plans, the program sends a trajectory that brakes at that time. A plan that is ready and
+free of the box in time takes its place. Without one, the arm brakes, even if this program is late, and plans again from the stop.
 Start "./launch.sh arm", "ros2 launch arm/moveit/moveit.launch.py" and "ros2 run wmx_r2_observe seamless_trajectory" first.
 Simulation only: the arm can go through the box.
 """
@@ -114,10 +115,11 @@ def brake(state):
     return Curve([(0.0, *state), (seconds, state[0] + state[1] * seconds / 2, np.zeros(6), np.zeros(6))])
 
 
-def send(curve, begin):
-    """Let the arm go over to this trajectory at this time of the clock."""
+def send(curve, begin=None):
+    """Let the arm go over to this trajectory at this time of the clock, or at once. None: the node did not accept it."""
     goal = FollowJointTrajectory.Goal()
-    goal.trajectory.header.stamp = Time(seconds=int(begin), nanoseconds=int(begin % 1 * 1e9)).to_msg()
+    if begin is not None:
+        goal.trajectory.header.stamp = Time(seconds=int(begin), nanoseconds=int(begin % 1 * 1e9)).to_msg()
     goal.trajectory.joint_names = NAMES
     for seconds, p, v, a in curve.points[1:]:
         goal.trajectory.points.append(JointTrajectoryPoint(
@@ -141,14 +143,17 @@ def shortest(state, goal, until, moving):
 
 
 def dodge(old, begin, goal, budget):
-    """Go over to a new trajectory on the way. None: this is not possible."""
+    """Go over to a new trajectory on the way. Returns the last trajectory that was sent, and whether it leads to the goal."""
     switch = now() + budget
     state = old.at(switch - begin)
-    if not free(brake(state)):
+    stop = brake(state)
+    braking = send(stop, switch) if free(stop) else None
+    if braking is None:
         print('too close to go on while planning')
-        return None
+        return None, False
     new = shortest(state, goal, switch - LEAD, moving=True)
-    return new and send(new, switch)
+    going = new and send(new, switch)
+    return (going, True) if going else (braking, False)
 
 
 def leave(goal, budget):
@@ -158,7 +163,7 @@ def leave(goal, budget):
         add_box('box', BOX_SIZE + 2 * margin, BOX_CENTER)
         if not hits(here):
             print(f'margin {margin * 1000:.0f} mm')
-            return send(shortest((here, np.zeros(6), np.zeros(6)), goal, now() + budget, moving=False), now() + 0.02)
+            return send(shortest((here, np.zeros(6), np.zeros(6)), goal, now() + budget, moving=False))
     raise SystemExit('The arm is in the box')
 
 
@@ -172,11 +177,13 @@ def run(goal, delay, mode, budget):
     appeared = now()
     add_box('box', BOX_SIZE + 2 * MARGIN, BOX_CENTER)
     print(f'box at {appeared - begin:.3f} s, MoveIt 2 knows after {now() - appeared:.3f} s')
-    new = dodge(old, begin, goal, budget) if mode == 'flow' else None
-    print('without a stop' if new else 'stop')
-    if new is None:
-        wait(handle.cancel_goal_async())
-        wait(handle.get_result_async())
+    new, going = dodge(old, begin, goal, budget) if mode == 'flow' else (None, False)
+    print('without a stop' if going else 'stop')
+    if not going:
+        if new is None:
+            new = handle
+            wait(new.cancel_goal_async())
+        wait(new.get_result_async())
         new = leave(goal, budget)
     code = wait(new.get_result_async()).result.error_code
     print(f'error_code {code}, {now() - appeared:.2f} s from the box to the goal')

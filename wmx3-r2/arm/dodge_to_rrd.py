@@ -44,7 +44,7 @@ def show(path, run):
 
 def eye():
     import rerun.blueprint as rrb
-    return rrb.EyeControls3D(position=(1.3, 0.75, 0.95), look_target=(0.1, 0.06, 0.25), eye_up=(0, 0, 1))
+    return rrb.EyeControls3D(position=(1.12, 0.62, 0.8), look_target=(0.1, 0.05, 0.22), eye_up=(0, 0, 1))
 
 
 def record(stream, runs, model):
