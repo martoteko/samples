@@ -237,7 +237,9 @@ public:
 
 private:
     // The whole trajectory is in the engine.
-    bool planned() const { return queued_ * cycle >= plan_.seconds; }
+    bool planned() const { return queued_ >= total(); }
+    // Cycles of the trajectory. The small number keeps a rounding error from adding one.
+    int total() const { return static_cast<int>(std::ceil(plan_.seconds / cycle - 1e-6)); }
 
     void measured(double gap) {
         std::lock_guard lock(mutex_);
@@ -372,9 +374,8 @@ private:
         CyclicBufferMultiAxisStatus status;
         check(buffer_.GetStatus(&axes_, &status), "GetStatus");
         const unsigned int left = status.status[0].remainCount;
-        const int total = static_cast<int>(std::ceil(plan_.seconds / cycle));
         int count = lead_ - static_cast<int>(left);
-        if (shift_.still()) count = std::min(count, total - queued_);
+        if (shift_.still()) count = std::min(count, total() - queued_);
         if (count <= 0) return left;
         commands_.resize(count);
         for (int i = 0; i < count; ++i) {

@@ -128,32 +128,28 @@ def send(curve, begin=None):
     return handle if handle.accepted else None
 
 
-def shortest(state, goal, until, moving):
-    """Every plan of MoveIt 2 is different. Use the time to find a short one."""
-    asked, best, tries = now(), None, 0
-    while now() < until or not (moving or best):
-        path = plan(state[0], goal, until if moving else None)
-        new = path and (join(state, path) if moving else path)
-        tries += 1
-        if new and (now() < until or not moving) and (best is None or new.times[-1] < best.times[-1]):
-            best = new
-            print(f'plan {tries}: after {now() - asked:.3f} s, {new.times[-1]:.2f} s to the goal')
-    print(f'{tries} plans in time')
-    return best
-
-
 def dodge(old, begin, goal, budget):
-    """Go over to a new trajectory on the way. Returns the last trajectory that was sent, and whether it leads to the goal."""
+    """Go over to a new trajectory on the way. Returns the last trajectory that was accepted, and True if it leads to
+    the goal, False if it brakes after the budget, or None if the arm must brake at once."""
     switch = now() + budget
     state = old.at(switch - begin)
     stop = brake(state)
-    braking = send(stop, switch) if free(stop) else None
-    if braking is None:
+    handle = send(stop, switch)  # Before anything that takes time. The arm now brakes at the latest after the budget.
+    if handle is None or not free(stop):
         print('too close to go on while planning')
-        return None, False
-    new = shortest(state, goal, switch - LEAD, moving=True)
-    going = new and send(new, switch)
-    return (going, True) if going else (braking, False)
+        return handle, None
+    shortest, tries = None, 0
+    while now() < switch - LEAD:  # Every plan of MoveIt 2 is different. Use the time to find a short one.
+        path = plan(state[0], goal, switch - LEAD)
+        new = path and join(state, path)
+        tries += 1
+        if new and (shortest is None or new.times[-1] < shortest):
+            accepted = send(new, switch)  # At once. It takes the place of the one before.
+            if accepted:
+                handle, shortest = accepted, new.times[-1]
+            print(f'plan {tries}: {budget - (switch - now()):.3f} s after the box, {new.times[-1]:.2f} s to the goal{"" if accepted else ", too late"}')
+    print(f'{tries} plans')
+    return handle, shortest is not None
 
 
 def leave(goal, budget):
@@ -162,9 +158,14 @@ def leave(goal, budget):
     for margin in np.arange(MARGIN, -0.001, -0.005):
         add_box('box', BOX_SIZE + 2 * margin, BOX_CENTER)
         if not hits(here):
-            print(f'margin {margin * 1000:.0f} mm')
-            return send(shortest((here, np.zeros(6), np.zeros(6)), goal, now() + budget, moving=False))
-    raise SystemExit('The arm is in the box')
+            break
+    else:
+        raise SystemExit('The arm is in the box')
+    until, paths = now() + budget, []
+    while now() < until or not paths:
+        paths += filter(None, [plan(here, goal)])
+    print(f'margin {margin * 1000:.0f} mm, {len(paths)} good plans from the stop')
+    return send(min(paths, key=lambda path: path.times[-1]))
 
 
 def run(goal, delay, mode, budget):
@@ -177,11 +178,11 @@ def run(goal, delay, mode, budget):
     appeared = now()
     add_box('box', BOX_SIZE + 2 * MARGIN, BOX_CENTER)
     print(f'box at {appeared - begin:.3f} s, MoveIt 2 knows after {now() - appeared:.3f} s')
-    new, going = dodge(old, begin, goal, budget) if mode == 'flow' else (None, False)
+    new, going = dodge(old, begin, goal, budget) if mode == 'flow' else (None, None)
     print('without a stop' if going else 'stop')
     if not going:
-        if new is None:
-            new = handle
+        new = new or handle
+        if going is None:
             wait(new.cancel_goal_async())
         wait(new.get_result_async())
         new = leave(goal, budget)
