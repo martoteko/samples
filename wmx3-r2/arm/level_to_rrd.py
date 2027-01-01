@@ -4,7 +4,8 @@ Usage: python level_to_rrd.py <movensys-manipulator directory> <CSV file> ...
        python level_to_rrd.py <movensys-manipulator directory> <CSV without a condition> <CSV of a level plate> <new RRD file>
        python level_to_rrd.py <movensys-manipulator directory> <CSV file> ... --csv <directory>
 The first form prints the values. The second form also makes a Rerun recording, and the third one a small CSV file for each file.
-Only the last motion counts. "felt" is the angle between the plate and what a thing on it feels as down: gravity and the acceleration.
+Only the last motion counts. The printed values use every cycle (1 ms), and the files hold every tenth one. "felt" is the angle between
+the plate and what a thing at the center of its upper side feels as down: gravity and the acceleration of that point.
 """
 import csv
 import sys
@@ -19,8 +20,9 @@ from dodge_to_rrd import BLUE, CYCLE, GREEN, ORANGE, eye
 from kinematics import flange
 from model import ASSETS, log_arm
 
-STEP = 10  # Cycles between two samples.
+STEP = 10  # Cycles between two samples in the files.
 PLATE_SIZE, PLATE_CENTER = np.array([0.12, 0.12, 0.02]), np.array([0.0, 0.0, 0.03])  # As in level_plate.py.
+TOP = PLATE_CENTER - [0, 0, PLATE_SIZE[2] / 2]  # The hand points down, so the upper side is the one near the flange.
 NAMES = 'No condition (orange)', 'Tilt of 5 deg or less (green)'
 
 
@@ -29,16 +31,20 @@ def trace(path, links):
         rows = np.array([[float(x) for x in row if x] for row in list(csv.reader(f))[1:]])
     still = np.flatnonzero(np.abs(rows[:, 7:13]).max(axis=1) < 1e-6)
     last = np.flatnonzero(np.diff(still) > 1000)[-1]  # The last motion of more than a second.
-    angles = rows[still[last]:still[last + 1] + 1, 1:7][::STEP]
+    angles = rows[still[last]:still[last + 1] + 1, 1:7]
     poses = [flange(a)[:2] for a in angles]
     tips, down = np.array([p for p, _ in poses]), np.array([r[:, 2] for _, r in poses])
-    push = np.gradient(np.gradient(tips, axis=0), axis=0) / (STEP * CYCLE)**2 + [0, 0, 9.81]
+    path = lambda point: np.array([p + r @ point for p, r in poses])
+    felt = lambda point: between(-down, np.gradient(np.gradient(path(point), axis=0), axis=0) / CYCLE**2 + [0, 0, 9.81])
     between = lambda a, b: np.degrees(np.arccos(np.clip((a * b).sum(axis=1) / np.linalg.norm(a, axis=1) / np.linalg.norm(b, axis=1), -1, 1)))
     corners = np.array(np.meshgrid(*(np.linspace(-s / 2, s / 2, 7) for s in PLATE_SIZE))).reshape(3, -1).T + PLATE_CENTER
     outside = [np.abs(p + corners @ r.T - BOX_CENTER) - BOX_SIZE / 2 for p, r in poses]
-    return {'seconds': np.arange(len(angles)) * STEP * CYCLE, 'angles': angles, 'tips': tips, 'tilt': between(-down, np.array([[0, 0, 1.0]])),
-            'felt': between(-down, push), 'arm': np.array([distance(links, a) for a in angles]),
-            'plate': np.array([np.linalg.norm(np.maximum(o, 0), axis=1).min() for o in outside]) * 1000}
+    every = {'angles': angles, 'tips': tips, 'tilt': between(-down, np.array([[0, 0, 1.0]])), 'felt': felt(TOP),
+             'plate': np.array([np.linalg.norm(np.maximum(o, 0), axis=1).min() for o in outside]) * 1000}
+    edge = max(felt(TOP + [x, y, 0]).max() for x in (-PLATE_SIZE[0] / 2, PLATE_SIZE[0] / 2) for y in (-PLATE_SIZE[1] / 2, PLATE_SIZE[1] / 2))
+    run = {key: value[::STEP] for key, value in every.items()}
+    return run | {'seconds': np.arange(len(run['angles'])) * STEP * CYCLE, 'arm': np.array([distance(links, a) for a in run['angles']]),
+                  'most': (every['tilt'].max(), every['felt'].max(), edge, every['plate'].min())}
 
 
 def record(stream, model, runs):
@@ -76,8 +82,8 @@ if __name__ == '__main__':
     with ProcessPoolExecutor() as pool:
         runs = list(pool.map(trace, paths, repeat(links)))
     for path, run in zip(paths, runs):
-        print(f"{Path(path).name}: {run['seconds'][-1]:.2f} s, tilt up to {run['tilt'].max():.1f} deg, felt up to {run['felt'].max():.1f} deg, "
-              f"nearest {run['arm'].min():.0f} mm (arm), {run['plate'].min():.0f} mm (plate)")
+        print(f"{Path(path).name}: {run['seconds'][-1]:.2f} s, tilt up to {run['most'][0]:.2f} deg, felt up to {run['most'][1]:.2f} deg ({run['most'][2]:.2f} at the corners), "
+              f"nearest {run['arm'].min():.0f} mm (arm), {run['most'][3]:.0f} mm (plate)")
         if directory:
             with open(directory / f'arm-{Path(path).name}', 'x', newline='') as f:
                 writer = csv.writer(f)

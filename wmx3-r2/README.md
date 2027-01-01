@@ -395,7 +395,7 @@ The arguments are the largest tilt in degrees (0: no condition), the number of p
 | 10, 4 | 30 of 30 | 1.3 | 5.5 | 2.4 to 8.6 |
 | 2, 4 | 30 of 30 | 5.1 | 6.6 | 0.1 to 1.9 |
 
-The times are medians. MoveIt 2 checks the tolerance on each of two axes, so the program divides the tilt by the square root of 2. Without that, 17 of 30 plans for 5 degrees tilted more, up to 6.4 degrees. In ten runs on WMX3, the plate tilted 2.7 to 4.5 degrees, and 4.9 to 8.1 degrees with the acceleration included.
+The times are medians. MoveIt 2 checks the tolerance on each of two axes, so the program divides the tilt by the square root of 2. Without that, 17 of 30 plans for 5 degrees tilted more, up to 6.4 degrees. In ten runs on WMX3, the plate tilted 2.7 to 4.5 degrees. With the acceleration at the center of its upper side included, it was 5.0 to 8.1 degrees, and up to 9.2 degrees at the corners. These values use every cycle (1 ms); the CSV files of `--csv` hold every tenth one.
 
 ## From the command line to a program
 
