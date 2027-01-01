@@ -1,6 +1,6 @@
 # A pick-and-place device in simulation
 
-One small device, built up over a series of articles on [teko.tokyo](https://teko.tokyo/en/wmx3/examples/pick-and-place-homing/). X carries a nozzle sideways and Z raises it. The nozzle holds a part by suction, and a sensor confirms it.
+One small device, built up over a series of articles on [teko.tokyo](https://teko.tokyo/en/wmx3/pick-and-place/homing/). X carries a nozzle sideways and Z raises it. The nozzle holds a part by suction, and a sensor confirms it.
 
 | File | Contents |
 | --- | --- |
