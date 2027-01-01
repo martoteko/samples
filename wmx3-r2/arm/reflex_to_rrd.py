@@ -12,10 +12,22 @@ from concurrent.futures import ProcessPoolExecutor
 from itertools import repeat
 from pathlib import Path
 
+import numpy as np
+
 from box_to_rrd import surface
-from dodge_to_rrd import STEP, eye
+from dodge_to_rrd import CYCLE, STEP, eye
 from model import ASSETS
 from moving_to_rrd import DELAY, record, show, trace
+
+
+def spare(run):
+    """After the box appears: the shortest time until the arm would touch it if it came closer at the same speed [s], and the mean speed of the tip [m/s]."""
+    after = run['seconds'][::STEP] >= 0
+    closing = -np.gradient(run['gaps'], STEP * CYCLE)  # [mm/s]
+    times = np.where(closing > 5, run['gaps'] / np.maximum(closing, 5), np.inf)
+    speeds = np.linalg.norm(np.diff(run['tips'], axis=0), axis=1) / (STEP * CYCLE)
+    return times[after].min(), speeds[after[1:]].mean()
+
 
 if __name__ == '__main__':
     arguments = sys.argv[1:]
@@ -33,6 +45,7 @@ if __name__ == '__main__':
         runs = list(pool.map(trace, paths, repeat(links), repeat(0), repeat(DELAY / pace)))
     for path, run in zip(paths, runs):
         show(path, run)
+        print('  {:.2f} s to contact at the closest call, tip at {:.2f} m/s on average'.format(*spare(run)))
         if directory:
             with open(directory / f'arm-reflex-{Path(path).name}', 'x', newline='') as f:
                 writer = csv.writer(f)

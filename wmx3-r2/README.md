@@ -347,6 +347,16 @@ Seconds from the box to the goal in ten runs each (shortest, median, longest):
 
 At a pace of 2, `blind` stopped 1 mm from the box in all ten runs. MoveIt 2 saw this as touching, and found no way out. `wait` noticed each time that 0.3 s would be too long, and braked at once. In the other 140 runs, the arm stayed at least 30 mm away.
 
+The medians at a pace of 2. The spare time is how long it would take to touch the box at the present closing speed, at its shortest in each run:
+
+| | Time [s] | Nearest [mm] | Spare time [s] | Mean speed of the tip [m/s] |
+| --- | ---: | ---: | ---: | ---: |
+| `blind stay` | never arrived | 1 | 0.04 | 0.59 until the stop |
+| `wait stay` | 2.6 | 49 | 0.20 | 0.46 |
+| `brake stay` | 2.2 | 48 | 0.16 | 0.58 |
+| `wait search` | 1.7 | 45 | 0.15 | 0.60 |
+| `brake search` | 1.6 | 50 | 0.16 | 0.68 |
+
 ## Between two boxes
 
 `arm/two_boxes.py` hangs a second box above the first. The arguments are the space between them in meters, whether to stop at a waypoint between them (1 or 0), and the number of round trips (0: only from A to B). **Simulation only.** Start `./launch.sh arm` and `arm/moveit/moveit.launch.py` as above. Record each run with `python3 arm/record_joints.py free.csv` (then `way.csv`) in another terminal:
