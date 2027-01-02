@@ -87,11 +87,12 @@ Each folder has its own README with the commands and requirements, except `wmx3-
 | [`wmx3-data-log-trigger`](wmx3-data-log-trigger) | Recording the cycles around an event | Linux | [Data log trigger](https://teko.tokyo/en/wmx3/getting-started/data-log-trigger/) |
 | [`wmx3-memory-log-overflow`](wmx3-memory-log-overflow) | Which cycles are lost when the memory log fills up | Linux | [Memory log overflow](https://teko.tokyo/en/wmx3/getting-started/memory-log-overflow/) |
 
-### ROS 2 and other languages
+### ROS 2, robots, and other languages
 
 | Folder | What it shows | Runs on | Articles |
 | --- | --- | --- | --- |
 | [`wmx3-r2`](wmx3-r2) | Moving axes and a six-axis arm from ROS 2 with [WMX R2](https://github.com/movensys/wmx-r2) | Linux | [What is ROS 2?](https://teko.tokyo/en/wmx3/samples/r2-about-ros2/), [first move of the arm](https://teko.tokyo/en/wmx3/samples/r2-arm-first-move/), and [more](https://teko.tokyo/en/wmx3/samples/) |
+| [`wmx3-robot-option`](wmx3-robot-option) | Moving a six-axis arm from C++ with the Robot Option | Linux | [Straight line of a six-axis arm](https://teko.tokyo/en/wmx3/samples/robot-line/), [feature guide](https://teko.tokyo/en/wmx3/features/robot-option/) |
 | [`wmx3-c-api`](wmx3-c-api) | A C library for WMX3, with [bindings](wmx3-c-api/bindings) for Python, C#, Go, Rust, and about 20 other languages | Linux (Windows build steps included) | [Comparison of the languages](https://teko.tokyo/en/wmx3/samples/bindings/), [timeout in C](https://teko.tokyo/en/wmx3/samples/wait-timeout-c/), [LabVIEW](https://teko.tokyo/en/wmx3/samples/labview-panel/) |
 | [`wmx3-rust-ffi`](wmx3-rust-ffi) | Calling the WMX3 C++ API from Rust | Windows | [WMX3 from Rust](https://teko.tokyo/en/wmx3/tips/wmx-rust/) |
 | [`wmx3-rerun`](wmx3-rerun) | Plotting positions from Rust in Rerun | Windows | [Logs in Rerun](https://teko.tokyo/en/wmx3/tips/wmx-rerun/) |
