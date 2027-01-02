@@ -118,6 +118,13 @@ python3 stage.py logs/stage-*.csv
 python3 stage_to_rrd.py logs movensys-manipulator robot-stage.rrd
 ```
 
+An electronic cam also keeps the two together. `cam-line` and `cam-circle` drive all eight axes with a virtual axis. In `cam-follow`, the Y axis of the stage drives the six joints, so the stage can take any command along Y. `-stop`, `-override`, and `-back` change the move on the way, and `@10` puts a point every 10 mm instead of 0.1 mm.
+
+```bash
+build/robot /opt/wmx3 $P/cr3a_wmx_parameters_deg.xml $P/cr3a_robot_option_parameters.xml logs cam-line cam-follow-stop cam-follow-override cam-follow-back
+python3 cam.py logs/cam-*.csv
+```
+
 `to_paths.py` writes the positions of the five paths (`joints`, `line`, `arc`, `cspline`, `bspline`) into the small CSV file of the figure in the guide.
 
 `measure.py` calculates the position of the flange from the joint angles by itself ([`kinematics.py`](../wmx3-r2/arm/kinematics.py)). It does not use the pose that WMX3 reports.

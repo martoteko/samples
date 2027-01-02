@@ -37,6 +37,12 @@
 //     stage-buffers    each call in its own API buffer, executed together
 //     stage-spline     one spline for all eight axes
 //                      "stage-buffers-stop" stops both after about 1 s, "stage-buffers-x100" starts 100 moves of 20 mm
+//   An electronic cam keeps them together (the joint angles are calculated before the move):
+//     cam-line         a virtual axis drives all eight axes along 300 mm
+//     cam-circle       the same along a circle with a radius of 60 mm
+//     cam-follow       the Y axis of the stage drives the six joints
+//                      "-stop" stops on the way and goes on, "-override" changes the speed, "-back" goes back and forth,
+//                      "@10" puts a point every 10 mm (0.1 mm without it)
 //   ik: what CalcInverseKinematics depends on
 // Simulation only. The files are never overwritten.
 #include <AdvancedMotionApi.h>
@@ -508,6 +514,117 @@ void run(int argc, char** argv) {
                 buffer.FreeApiBuffer(channel);
             }
             advanced.advMotion->FreeSplineBuffer(0);
+            continue;
+        }
+        if (mode.rfind("cam-", 0) == 0) {
+            // cam-<line|circle|follow>[-stop|-override|-back][@spacing in mm] or [.run]. "@10" writes ...-10mm.csv, ".2" writes ...-2.csv.
+            std::string name = mode;
+            std::replace(name.begin(), name.end(), '.', '-');
+            if (const auto at = name.find('@'); at != std::string::npos) name = name.substr(0, at) + "-" + name.substr(at + 1) + "mm";
+            const auto path = folder / (name + ".csv");
+            if (std::filesystem::exists(path)) throw std::runtime_error("Output exists: " + path.string());
+            const auto has = [&](const char* word) { return mode.find(word) != std::string::npos; };
+            const bool follow = has("-follow"), circle = has("-circle");
+            const double spacing = has("@") ? std::stod(mode.substr(mode.find('@') + 1)) : 0.1;
+            const double pi = std::acos(-1.0), radius = 60;
+            const double length = circle ? 2 * pi * radius : 300;
+            auto& core = robot.mCoreMotion;
+            constexpr int master_axis = 8;  // A virtual axis: the distance along the path [mm].
+            for (int i = 6; i < 9; ++i) {
+                check(core.config->SetGearRatio(i, 1000, 1), "SetGearRatio");  // [mm]
+                check(core.axisControl->SetServoOn(i, 1, 5000), "SetServoOn");
+                check(core.home->SetCommandPos(i, 0), "SetCommandPos");
+            }
+            // The place of the stage after a distance, and the pose of the hand above it.
+            auto place = [&](double moved, double& x, double& y) {
+                x = circle ? radius * std::sin(moved / radius) : 0;
+                y = circle ? radius * (std::cos(moved / radius) - 1) : -moved;
+            };
+            auto hand = [&](double x, double y) {
+                CartesianPose p = a;
+                p.point.x = 400 + x;
+                p.point.y = (circle ? radius : 150) + y;
+                return p;
+            };
+            to_angles(ready);
+            to_angles(angles_of(hand(0, 0)));
+            const int count = static_cast<int>(std::lround(length / spacing)) + 1;
+            if (count > static_cast<int>(constants::maxECAMPoints)) throw std::runtime_error("Too many points");
+            auto master = std::make_unique<AdvSync::ECAMMasterData>();
+            master->axis = follow ? 7 : master_axis;
+            master->option.source.type = AdvSync::ECAMSourceType::MasterCommandPos;
+            master->numPoints = count;
+            const int slaves = follow ? 6 : 8;
+            std::vector<std::unique_ptr<AdvSync::ECAMSlaveData>> cams;
+            for (int i = 0; i < slaves; ++i) {
+                cams.push_back(std::make_unique<AdvSync::ECAMSlaveData>());
+                cams[i]->masterChannel = 0;
+                cams[i]->axisSelection.axisCount = 1;
+                cams[i]->axisSelection.axis[0] = i;
+                cams[i]->option.type = AdvSync::ECAMType::Normal;
+                cams[i]->option.clutch.type = AdvSync::ECAMClutchType::None;
+                cams[i]->numPoints = count;
+            }
+            const auto began = std::chrono::steady_clock::now();
+            for (int n = 0; n < count; ++n) {
+                const double moved = length * n / (count - 1);
+                double x, y;
+                place(moved, x, y);
+                const Angles angles = angles_of(hand(x, y));
+                // The positions of the master have to rise. The stage moves towards -Y.
+                const int at = follow ? count - 1 - n : n;
+                master->pos[at] = follow ? y : moved;
+                for (int i = 0; i < 6; ++i) cams[i]->pos[at] = angles.value[i];
+                if (!follow) {
+                    cams[6]->pos[at] = x;
+                    cams[7]->pos[at] = y;
+                }
+            }
+            std::cout << "  " << count << " points in " << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count() << " ms\n";
+            AdvancedMotion advanced(&api);
+            int channels[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+            check(advanced.advSync->SetECAMMaster(0, master.get()), "SetECAMMaster");
+            for (int i = 0; i < slaves; ++i) check(advanced.advSync->SetECAMSlave(i, cams[i].get()), "SetECAMSlave");
+            Recorder recorder(api, 8);
+            check(advanced.advSync->StartECAM(slaves, channels), "StartECAM");
+            std::this_thread::sleep_for(50ms);
+            Motion::PosCommand go;
+            go.axis = master->axis;
+            go.profile.type = ProfileType::Trapezoidal;
+            go.profile.velocity = 200;
+            go.profile.acc = go.profile.dec = 400;
+            auto start = [&](double moved) {
+                go.target = follow ? -moved : moved;
+                check(core.motion->StartPos(&go), "StartPos");
+            };
+            auto wait = [&] { check(core.motion->Wait(master->axis), "Wait"); std::this_thread::sleep_for(50ms); };
+            start(length);
+            if (has("-stop")) {
+                std::this_thread::sleep_for(1000ms);
+                check(core.motion->Stop(master->axis), "Stop");
+                wait();
+                std::this_thread::sleep_for(300ms);
+                start(length);
+            } else if (has("-override")) {
+                for (double velocity : {50.0, 300.0}) {
+                    std::this_thread::sleep_for(700ms);
+                    go.profile.velocity = velocity;
+                    check(core.motion->OverrideVel(&go), "OverrideVel");
+                }
+            } else if (has("-back")) {
+                std::this_thread::sleep_for(1000ms);
+                check(core.motion->Stop(master->axis), "Stop");
+                wait();
+                start(60);
+                wait();
+                start(length);
+            }
+            wait();
+            std::this_thread::sleep_for(50ms);
+            print("end", pose());
+            check(advanced.advSync->StopECAM(slaves, channels), "StopECAM");
+            recorder.save(path);
+            check(advanced.advSync->ClearECAMMaster(0), "ClearECAMMaster");
             continue;
         }
         if (mode == "ik") {
