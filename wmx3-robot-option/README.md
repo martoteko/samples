@@ -86,10 +86,10 @@ An L with legs of 150 and 300 mm, at 200 mm/s and 400 mm/s². `.2` at the end re
 | --- | --- |
 | `corner-wait` | Two line motions, the second one after `Wait` |
 | `corner-3` | One C-spline through the start, the corner, and the end |
-| `corner-sharp`, `corner-bspline` | One C-spline or B-spline with a point every 10 mm |
-| `corner-round-20` | The C-spline with an arc of 20 mm at the corner |
+| `corner-sharp`, `corner-bspline` | One C-spline or B-spline with a point every 10 mm. `corner-sharp-30`: every 30 mm |
+| `corner-round-20` | The C-spline with an arc of 20 mm at the corner, in 4 parts. `corner-round-10-16`: 10 mm in 16 parts. Points closer than about 1 mm made the hand run 159 mm past the corner without an error |
 | `corner-overlap-500` | The second line starts 500 ms before the first one ends. The points are calculated here. Up to 500 ms |
-| `corner-ptp` | Two PTP moves with `FastBlending` |
+| `corner-ptp` | Two PTP moves with `FastBlending`, the second one starts 300 ms before the first one ends |
 
 ```bash
 build/robot /opt/wmx3 $P/cr3a_wmx_parameters_deg.xml $P/cr3a_robot_option_parameters.xml logs corner-wait corner-3 corner-sharp corner-ptp corner-overlap-500

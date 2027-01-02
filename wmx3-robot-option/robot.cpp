@@ -24,10 +24,11 @@
 //   An L with legs of 150 and 300 mm, at 200 mm/s and 400 mm/s^2:
 //     corner-wait      two line motions, the second one after Wait
 //     corner-3         one C-spline through the start, the corner and the end
-//     corner-sharp     one C-spline through a point every 10 mm of the L
+//     corner-sharp     one C-spline through a point every 10 mm of the L ("corner-sharp-30": every 30 mm)
 //     corner-round-20  the same, with the corner replaced by an arc with a radius of 20 mm
+//                      in 4 parts ("corner-round-10-16": 10 mm in 16 parts)
 //     corner-bspline   one B-spline with the points of corner-sharp
-//     corner-ptp       two PTP moves, the second one when the first one starts to slow down
+//     corner-ptp       two PTP moves, the second one starts 300 ms before the first one ends
 //     corner-overlap-500  two lines added up, the second one starts 500 ms before the first one ends
 // Simulation only. The files are never overwritten.
 #include <AdvancedMotionApi.h>
@@ -354,11 +355,16 @@ void run(int argc, char** argv) {
             std::string way = mode.substr(7, dot == std::string::npos ? dot : dot - 7);
             const auto path = folder / ("corner-" + way + (dot == std::string::npos ? "" : "-" + mode.substr(dot + 1)) + ".csv");
             if (std::filesystem::exists(path)) throw std::runtime_error("Output exists: " + path.string());
-            double amount = 0;  // The radius [mm] or the overlap [ms].
+            double amount = 0;  // The radius [mm], the overlap [ms] or the distance between the points [mm].
+            int parts = 4;      // Of the arc.
             if (const auto dash = way.find('-'); dash != std::string::npos) {
-                amount = std::stod(way.substr(dash + 1));
+                std::size_t used = 0;
+                amount = std::stod(way.substr(dash + 1), &used);
+                if (const auto rest = way.substr(dash + 1 + used); !rest.empty()) parts = std::stoi(rest.substr(1));
                 way.resize(dash);
             }
+            if (way == "round" && (amount <= 0 || parts < 1)) throw std::runtime_error("corner-round needs a radius: corner-round-20");
+            if (way == "overlap" && (amount < 0 || amount > 500)) throw std::runtime_error("The overlap is 0 to 500 ms");
             to_angles(ready);
             auto at = [&](double x, double y) {
                 CartesianPose p = a;
@@ -378,16 +384,17 @@ void run(int argc, char** argv) {
                 through = {start, corner, end};
             } else {
                 const double radius = way == "round" ? amount : 0;
-                for (int x = 260; x < 400 - radius - 1; x += 10) through.push_back(at(x, 150));
+                const double step = way == "sharp" && amount > 0 ? amount : 10;
+                for (double x = 250 + step; x < 400 - radius - 0.5; x += step) through.push_back(at(x, 150));
                 if (radius > 0) {
-                    for (int n = 0; n <= 4; ++n) {
-                        const double turn = n * M_PI / 8;
+                    for (int n = 0; n <= parts; ++n) {
+                        const double turn = n * M_PI / 2 / parts;
                         through.push_back(at(400 - radius + radius * std::sin(turn), 150 - radius + radius * std::cos(turn)));
                     }
                 } else {
                     through.push_back(corner);
                 }
-                for (int y = 140; y >= -150; y -= 10) if (y < 150 - radius - 1) through.push_back(at(400, y));
+                for (double y = 150 - step; y > -150.5; y -= step) if (y < 150 - radius - 0.5) through.push_back(at(400, y));
             }
             // Angles are calculated here, at "ready".
             const Angles angles_start = angles_of(start), angles_corner = angles_of(corner), angles_end = angles_of(end);

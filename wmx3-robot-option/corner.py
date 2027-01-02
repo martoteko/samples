@@ -23,6 +23,8 @@ def measure(path):
     speed = np.r_[0, np.linalg.norm(np.diff(tips, axis=0), axis=1)] * 1000
     away = np.minimum(to_segment(tips, START, CORNER), to_segment(tips, CORNER, END))
     gap = np.linalg.norm(tips - CORNER, axis=1)
+    velocity = np.diff(tips, axis=0) * 1000
+    change = np.linalg.norm(velocity[10:] - velocity[:-10], axis=1) * 100  # Over 10 ms.
     acceleration = np.diff(angles, 2, axis=0) * 1e6
     begin = np.flatnonzero(speed > 1e-6)
     turning = speed[gap < 60]  # Around the corner, without the start and the end of the move.
@@ -33,6 +35,7 @@ def measure(path):
         "outside x 400 or y 150 [mm]": max(tips[:, 0].max() - 400, tips[:, 1].max() - 150),
         "slowest within 60 mm of the corner [mm/s]": turning.min(),
         "fastest [mm/s]": speed.max(),
+        "hand acceleration within 60 mm of the corner [mm/s^2]": change[gap[5:5 + len(change)] < 60].max(),
         "joint acceleration [deg/s^2]": np.abs(acceleration).max(),
         "jump of the acceleration in 1 ms [deg/s^2]": np.abs(np.diff(acceleration, axis=0)).max(),
     }
