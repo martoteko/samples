@@ -118,7 +118,7 @@ python3 stage.py logs/stage-*.csv
 python3 stage_to_rrd.py logs movensys-manipulator robot-stage.rrd
 ```
 
-An electronic cam also keeps the two together. `cam-line` and `cam-circle` drive all eight axes with a virtual axis. In `cam-follow`, the Y axis of the stage drives the six joints, so the stage can take any command along Y. `-stop`, `-override`, and `-back` change the move on the way, and `@10` puts a point every 10 mm instead of 0.1 mm.
+An electronic cam also keeps the two together. `cam-line` and `cam-circle` drive all eight axes with a virtual axis. In `cam-follow`, the Y axis of the stage drives the six joints, so the stage can take any command along Y. `-stop`, `-override`, and `-back` change the move on the way, `-past` leaves the table by 50 mm and comes back, and `@10` puts a point every 10 mm instead of 0.1 mm.
 
 ```bash
 build/robot /opt/wmx3 $P/cr3a_wmx_parameters_deg.xml $P/cr3a_robot_option_parameters.xml logs cam-line cam-follow-stop cam-follow-override cam-follow-back

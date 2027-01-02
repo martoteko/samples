@@ -42,6 +42,7 @@
 //     cam-circle       the same along a circle with a radius of 60 mm
 //     cam-follow       the Y axis of the stage drives the six joints
 //                      "-stop" stops on the way and goes on, "-override" changes the speed, "-back" goes back and forth,
+//                      "-past" goes 50 mm past the end of the table and comes back,
 //                      "@10" puts a point every 10 mm (0.1 mm without it)
 //   ik: what CalcInverseKinematics depends on
 // Simulation only. The files are never overwritten.
@@ -517,7 +518,7 @@ void run(int argc, char** argv) {
             continue;
         }
         if (mode.rfind("cam-", 0) == 0) {
-            // cam-<line|circle|follow>[-stop|-override|-back][@spacing in mm] or [.run]. "@10" writes ...-10mm.csv, ".2" writes ...-2.csv.
+            // cam-<line|circle|follow>[-stop|-override|-back|-past][@spacing in mm] or [.run]. "@10" writes ...-10mm.csv, ".2" writes ...-2.csv.
             std::string name = mode;
             std::replace(name.begin(), name.end(), '.', '-');
             if (const auto at = name.find('@'); at != std::string::npos) name = name.substr(0, at) + "-" + name.substr(at + 1) + "mm";
@@ -605,6 +606,11 @@ void run(int argc, char** argv) {
                 wait();
                 std::this_thread::sleep_for(300ms);
                 start(length);
+            } else if (has("-past")) {
+                wait();
+                start(length + 50);  // 50 mm further than the table.
+                wait();
+                start(length - 50);
             } else if (has("-override")) {
                 for (double velocity : {50.0, 300.0}) {
                     std::this_thread::sleep_for(700ms);
