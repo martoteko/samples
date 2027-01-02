@@ -21,6 +21,14 @@
 //     wrist@200   passes a pose where joint 4 and joint 6 turn about the same axis
 //     out@200+range    the same line, but line motions must stay within 480 mm of the axis of joint 1
 //     base@200+keepout the same line, but line motions must stay 100 mm away from that axis
+//   An L with legs of 150 and 300 mm, at 200 mm/s and 400 mm/s^2:
+//     corner-wait      two line motions, the second one after Wait
+//     corner-3         one C-spline through the start, the corner and the end
+//     corner-sharp     one C-spline through a point every 10 mm of the L
+//     corner-round-20  the same, with the corner replaced by an arc with a radius of 20 mm
+//     corner-bspline   one B-spline with the points of corner-sharp
+//     corner-ptp       two PTP moves, the second one when the first one starts to slow down
+//     corner-overlap-500  two lines added up, the second one starts 500 ms before the first one ends
 // Simulation only. The files are never overwritten.
 #include <AdvancedMotionApi.h>
 #include <LogApi.h>
@@ -338,6 +346,120 @@ void run(int argc, char** argv) {
             }
             std::cout << "  StartPTPPos from B with the pose of A returns "
                       << arm.StartPTPPos(PtpMotionParam::PtpPosParam(param.robotParam, param.profile), a) << '\n';
+            continue;
+        }
+        // The L: "corner-wait.2" writes corner-wait-2.csv.
+        if (mode.rfind("corner-", 0) == 0) {
+            const auto dot = mode.find('.');
+            std::string way = mode.substr(7, dot == std::string::npos ? dot : dot - 7);
+            const auto path = folder / ("corner-" + way + (dot == std::string::npos ? "" : "-" + mode.substr(dot + 1)) + ".csv");
+            if (std::filesystem::exists(path)) throw std::runtime_error("Output exists: " + path.string());
+            double amount = 0;  // The radius [mm] or the overlap [ms].
+            if (const auto dash = way.find('-'); dash != std::string::npos) {
+                amount = std::stod(way.substr(dash + 1));
+                way.resize(dash);
+            }
+            to_angles(ready);
+            auto at = [&](double x, double y) {
+                CartesianPose p = a;
+                p.point.x = x;
+                p.point.y = y;
+                return p;
+            };
+            constexpr double speed = 200, strength = 400;  // [mm/s], [mm/s^2]
+            const CartesianPose start = at(250, 150), corner = at(400, 150), end = at(400, -150);
+            auto profile = param.profile;
+            profile.toolLinearVelocity = speed;
+            profile.toolLinearAcceleration = strength;
+            for (int i = 0; i < joint_count; ++i) profile.jointAcceleration[i] = 80;
+
+            std::vector<CartesianPose> through{start};
+            if (way == "3") {
+                through = {start, corner, end};
+            } else {
+                const double radius = way == "round" ? amount : 0;
+                for (int x = 260; x < 400 - radius - 1; x += 10) through.push_back(at(x, 150));
+                if (radius > 0) {
+                    for (int n = 0; n <= 4; ++n) {
+                        const double turn = n * M_PI / 8;
+                        through.push_back(at(400 - radius + radius * std::sin(turn), 150 - radius + radius * std::cos(turn)));
+                    }
+                } else {
+                    through.push_back(corner);
+                }
+                for (int y = 140; y >= -150; y -= 10) if (y < 150 - radius - 1) through.push_back(at(400, y));
+            }
+            // Angles are calculated here, at "ready".
+            const Angles angles_start = angles_of(start), angles_corner = angles_of(corner), angles_end = angles_of(end);
+            std::vector<AdvMotion::SplinePoint> points;
+            std::vector<double> milliseconds;
+            if (way == "overlap") {
+                auto distance = [&](double length, double t) {  // Of a trapezoidal move, t seconds after its start
+                    const double ramp = speed / strength, whole = length / speed + ramp;
+                    t = std::clamp(t, 0.0, whole);
+                    if (t < ramp) return strength * t * t / 2;
+                    if (t > whole - ramp) return length - strength * (whole - t) * (whole - t) / 2;
+                    return speed * (t - ramp / 2);
+                };
+                const double second = 150 / speed + speed / strength - amount / 1000, whole = second + 300 / speed + speed / strength;
+                for (int n = 0; n * 0.01 < whole + 0.005; ++n) {
+                    const Angles angles = angles_of(at(250 + distance(150, n * 0.01), 150 - distance(300, n * 0.01 - second)));
+                    AdvMotion::SplinePoint point;
+                    std::copy(std::begin(angles.value), std::end(angles.value), point.pos);
+                    points.push_back(point);
+                    milliseconds.push_back(n * 10.0);
+                }
+            }
+            to_angles(angles_start);
+            std::this_thread::sleep_for(200ms);
+
+            auto line = [&](const CartesianPose& target) {
+                check(arm.SetMotion(id, TrajectoryMotionParam::TrajectoryLineMotionParam(profile, target)), "SetMotion");
+                check(arm.StartMotion(id), "StartMotion");
+                check(arm.Wait(id), "Wait");
+            };
+            auto spline = [&](auto motion) {
+                coordinate::PoseArray poses;
+                poses.numPoints = static_cast<unsigned int>(through.size());
+                poses.poseArray = through.data();
+                check(arm.SetMotion(id, motion, poses), "SetMotion");
+                check(arm.StartMotion(id), "StartMotion");
+                check(arm.Wait(id), "Wait");
+            };
+            Recorder recorder(api);
+            if (way == "wait") {
+                line(corner);
+                line(end);
+            } else if (way == "3" || way == "sharp" || way == "round") {
+                spline(TrajectoryMotionParam::TrajectoryCSplineMotionParam(profile));
+            } else if (way == "bspline") {
+                spline(TrajectoryMotionParam::TrajectoryBSplineMotionParam(profile));
+            } else if (way == "ptp") {
+                check(arm.SetMotionBlendingType(id, kinematics::BlendingType::FastBlending), "SetMotionBlendingType");
+                check(arm.StartPTPPos(PtpMotionParam::PtpPosParam(param.robotParam, profile, angles_corner.value)), "StartPTPPos");
+                kinematics::KinematicsEventInput slowing;
+                slowing.robotId = id;
+                slowing.triggerType = kinematics::KinematicsEventData::EventTriggerMotionRemainingTime;
+                slowing.data.remainingTimeMillisecond = 300;
+                check(arm.Wait(&slowing), "Wait for the remaining time");
+                check(arm.StartPTPPos(PtpMotionParam::PtpPosParam(param.robotParam, profile, angles_end.value)), "StartPTPPos");
+                check(arm.Wait(id), "Wait");
+            } else if (way == "overlap") {
+                AdvancedMotion advanced(&api);
+                AdvMotion::PointTimeSplineCommand command;
+                command.dimensionCount = joint_count;
+                for (int i = 0; i < joint_count; ++i) command.axis[i] = i;
+                check(advanced.advMotion->CreateSplineBuffer(0, 1000), "CreateSplineBuffer");
+                check(advanced.advMotion->StartCSplinePos(0, &command, static_cast<unsigned int>(points.size()), points.data(), milliseconds.data(), nullptr), "StartCSplinePos");
+                AxisSelection axes(joint_count, command.axis);
+                check(robot.mCoreMotion.motion->Wait(&axes), "Wait");
+                check(advanced.advMotion->FreeSplineBuffer(0), "FreeSplineBuffer");
+            } else {
+                throw std::runtime_error("Unknown mode: " + mode);
+            }
+            print("end", pose());
+            std::cout << "  state " << status.motionState << ", error " << status.motionErrorInfo.errorCode << '\n';
+            recorder.save(path);
             continue;
         }
         // "base@200.2" runs the line "base" at 200 mm/s and writes base-200-2.csv.

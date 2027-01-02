@@ -8,6 +8,7 @@ Articles:
 
 - [Does the hand of a six-axis robot move straight when you give it only the destination?](https://teko.tokyo/en/wmx3/samples/robot-line/)
 - [What happens when the straight line of a six-axis robot goes out of reach on the way?](https://teko.tokyo/en/wmx3/samples/robot-line-limit/)
+- [Does a six-axis robot stop at the corner between two straight lines?](https://teko.tokyo/en/wmx3/samples/robot-corner/)
 
 ## What you need
 
@@ -76,6 +77,25 @@ python3 limits_to_rrd.py logs movensys-manipulator robot-line-limit.rrd
 ```
 
 `check_line.py` follows a line in steps of 1 ms and compares the joints with the limits in the parameter file. Without CSV files, it looks for the highest speed at which each line passes.
+
+## Around a corner
+
+An L with legs of 150 and 300 mm, at 200 mm/s and 400 mm/s². `.2` at the end repeats a run.
+
+| Mode | How it turns |
+| --- | --- |
+| `corner-wait` | Two line motions, the second one after `Wait` |
+| `corner-3` | One C-spline through the start, the corner, and the end |
+| `corner-sharp`, `corner-bspline` | One C-spline or B-spline with a point every 10 mm |
+| `corner-round-20` | The C-spline with an arc of 20 mm at the corner |
+| `corner-overlap-500` | The second line starts 500 ms before the first one ends. The points are calculated here. Up to 500 ms |
+| `corner-ptp` | Two PTP moves with `FastBlending` |
+
+```bash
+build/robot /opt/wmx3 $P/cr3a_wmx_parameters_deg.xml $P/cr3a_robot_option_parameters.xml logs corner-wait corner-3 corner-sharp corner-ptp corner-overlap-500
+python3 corner.py logs/corner-*.csv
+python3 corner_to_rrd.py logs movensys-manipulator robot-corner.rrd
+```
 
 `to_paths.py` writes the positions of the five paths (`joints`, `line`, `arc`, `cspline`, `bspline`) into the small CSV file of the figure in the guide.
 
