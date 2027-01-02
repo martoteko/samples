@@ -89,9 +89,8 @@ def record(logs, output):
                 first_target = int(TICKS[np.flatnonzero(np.isclose(position, 10, atol=1e-9, rtol=0))[0]])
                 if first_target != arrival:
                     raise ValueError(f"{key}{suffix}: expected arrival at {arrival} ms, got {first_target} ms")
-                arrival_speed = velocity[TICKS == first_target][0]
                 notes.append(f"- {name} ({key}{suffix}.csv), peak speed {max(velocity):.5f}, "
-                             f"arrival speed averaged over one cycle {arrival_speed:.5f}, "
+                             f"first position command at 10: {first_target} ms, "
                              f"peak absolute jerk {max(abs(jerk)):.3f}.")
                 indexes = [rr.TimeColumn("time", duration=TICKS * DT),
                            rr.TimeColumn("cycle_counter", sequence=cycles)]
