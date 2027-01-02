@@ -2,7 +2,12 @@
 
 This C++ sample moves a six-axis arm (Dobot CR3A) with the WMX3 Robot Option and records the command of the six joints in every engine cycle. It compares four ways to move the flange between two points that are 550 mm apart. It runs in Simulation only: it checks the loaded platform before it starts communication.
 
-Article: [Does the hand of a six-axis robot move straight when you give it only the destination?](https://teko.tokyo/en/wmx3/samples/robot-line/)
+It also shows what happens to a line that the arm cannot finish, and how to find the stopping point before the move.
+
+Articles:
+
+- [Does the hand of a six-axis robot move straight when you give it only the destination?](https://teko.tokyo/en/wmx3/samples/robot-line/)
+- [What happens when the straight line of a six-axis robot goes out of reach on the way?](https://teko.tokyo/en/wmx3/samples/robot-line-limit/)
 
 ## What you need
 
@@ -50,6 +55,27 @@ These modes are used for the [feature guide](https://teko.tokyo/en/wmx3/features
 | `second` | Sends a second line while the first one is running |
 | `reach` | Shows that the result of the inverse kinematics depends on the present pose |
 | `poses` | Shows the reported pose with a tool and a work coordinate |
+
+## Lines that stop on the way
+
+`out@200` runs the line `out` at 200 mm/s and writes `out-200.csv`. The acceleration reaches that speed in one second.
+
+| Line | Flange |
+| --- | --- |
+| `out` | x 330, y 250 to 900, z 250 mm. Goes out of reach |
+| `near` | x 115, y 300 to -300, z 300 mm. Joint 2 reaches the end of its range |
+| `base` | x 140, y 300 to -300, z 300 mm. Joint 1 turns fast |
+| `wrist` | x 350, y -330 to 30, z 350 mm, pointing to -Y. Joint 4 turns fast |
+
+`+range` keeps line motions within 480 mm of the axis of joint 1. `+keepout` keeps them 100 mm away from it, but in WMX3 3.7.0.0 the line then ends with an error before it moves.
+
+```bash
+build/robot /opt/wmx3 $P/cr3a_wmx_parameters_deg.xml $P/cr3a_robot_option_parameters.xml logs out@200 out@200+range base@400 wrist@200
+python3 check_line.py $P/cr3a_robot_option_parameters.xml logs/out-200.csv logs/base-400.csv logs/wrist-200.csv
+python3 limits_to_rrd.py logs movensys-manipulator robot-line-limit.rrd
+```
+
+`check_line.py` follows a line in steps of 1 ms and compares the joints with the limits in the parameter file. Without CSV files, it looks for the highest speed at which each line passes.
 
 `to_paths.py` writes the positions of the five paths (`joints`, `line`, `arc`, `cspline`, `bspline`) into the small CSV file of the figure in the guide.
 

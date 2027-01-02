@@ -14,6 +14,13 @@
 //     second      a second line while the first one is still running
 //     reach       whether the joint angles of A and B are found, from three poses of the arm (no CSV file)
 //     poses       how the tool and work coordinates change the pose that is reported (no CSV file)
+//   Lines that the arm may not finish, at a speed in mm/s:
+//     out@200     goes out of reach of the arm
+//     near@200    passes the base so closely that a joint reaches the end of its range
+//     base@200    passes the base a little further away
+//     wrist@200   passes a pose where joint 4 and joint 6 turn about the same axis
+//     out@200+range    the same line, but line motions must stay within 480 mm of the axis of joint 1
+//     base@200+keepout the same line, but line motions must stay 100 mm away from that axis
 // Simulation only. The files are never overwritten.
 #include <AdvancedMotionApi.h>
 #include <LogApi.h>
@@ -298,6 +305,15 @@ void run(int argc, char** argv) {
         }},
     };
 
+    // Where each line starts, and how far it goes in Y [mm]. The flange keeps its direction.
+    struct Line { Angles start; double y; };
+    const std::map<std::string, Line> lines{
+        {"out", {{{55.1999, -10.8474, -89.7764, 10.6241, 90.0005, 55.1999}}, 650}},        // x 330, y 250 to 900, z 250
+        {"near", {{{92.5629, 10.7951, -98.9142, -1.8802, 90.0006, 92.5629}}, -600}},       // x 115, y 300 to -300, z 300
+        {"base", {{{87.7849, 8.5512, -97.1196, -1.4310, 90.0006, 87.7849}}, -600}},        // x 140, y 300 to -300, z 300
+        {"wrist", {{{-14.9180, -29.6359, -87.1520, 88.1574, 16.8848, -152.4181}}, 360}},  // x 350, y -330 to 30, z 350, the flange points to -Y
+    };
+
     for (int n = 5; n < argc; ++n) {
         const std::string mode = argv[n];
         std::cout << mode << std::endl;
@@ -322,6 +338,55 @@ void run(int argc, char** argv) {
             }
             std::cout << "  StartPTPPos from B with the pose of A returns "
                       << arm.StartPTPPos(PtpMotionParam::PtpPosParam(param.robotParam, param.profile), a) << '\n';
+            continue;
+        }
+        // "base@200.2" runs the line "base" at 200 mm/s and writes base-200-2.csv.
+        if (const auto at = mode.find('@'); at != std::string::npos) {
+            const std::string name = mode.substr(0, at);
+            const auto line = lines.find(name);
+            if (line == lines.end()) throw std::runtime_error("Unknown line: " + name);
+            const double speed = std::stoi(mode.substr(at + 1));
+            std::string file = mode + ".csv";
+            for (char& c : file) if (c == '@' || c == '+') c = '-';
+            if (const auto dot = mode.find('.'); dot != std::string::npos) file[dot] = '-';
+            const auto path = folder / file;
+            if (std::filesystem::exists(path)) throw std::runtime_error("Output exists: " + path.string());
+            to_angles(ready);
+            to_angles(line->second.start);
+            std::this_thread::sleep_for(200ms);
+            CartesianPose target = pose();
+            const double from = target.point.y;
+            // Asks for the joint angles of 101 poses on the line, while the arm stands at its start.
+            int failed = 0, first = 0;
+            for (int n = 100; n >= 0; --n) {
+                target.point.y = from + line->second.y * n / 100;
+                double angles[joint_count];
+                if (arm.CalcInverseKinematics(id, target, angles, joint_count) != 0) ++failed, first = n;
+            }
+            std::cout << "  CalcInverseKinematics fails for " << failed << " of 101 poses";
+            if (failed) std::cout << ", the first at " << first << " %";
+            std::cout << '\n';
+            auto limited = param.robotParam;
+            auto& range = limited.toolSingularRange;  // Checked in lines and curves, not in PTP.
+            if (mode.find("+range") != std::string::npos && !range.SetCylinderRange(0, 0, 480, 1000, -1000, false)) throw std::runtime_error("SetCylinderRange");
+            if (mode.find("+keepout") != std::string::npos && !range.SetCylinderRange(0, 0, 100, 1000, -1000, true)) throw std::runtime_error("SetCylinderRange");
+            check(arm.SetRobotParam(limited), "SetRobotParam");
+
+            target.point.y = from + line->second.y;
+            auto profile = param.profile;
+            profile.toolLinearVelocity = profile.toolLinearAcceleration = speed;  // One second to reach the speed.
+            Recorder recorder(api);
+            const int set = arm.SetMotion(id, TrajectoryMotionParam::TrajectoryLineMotionParam(profile, target));
+            const int start = arm.StartMotion(id);
+            const int wait = arm.Wait(id);
+            print("end", pose());
+            std::cout << "  SetMotion " << set << ", StartMotion " << start << ", Wait " << wait << ", state " << status.motionState
+                      << ", error " << status.motionErrorInfo.errorCode << " on joint " << status.motionErrorInfo.errorJoint << '\n';
+            recorder.save(path);
+            arm.ClearMotion(id);
+            check(arm.ClearMotionError(id), "ClearMotionError");
+            std::this_thread::sleep_for(500ms);
+            check(arm.SetRobotParam(param.robotParam), "SetRobotParam");
             continue;
         }
         // "line.2" runs the mode "line" and writes line-2.csv.
