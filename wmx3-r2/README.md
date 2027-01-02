@@ -166,22 +166,34 @@ ros2 launch sync/sync.launch.py kind:=table
 
 ```bash
 source env.sh ~/ws-sync
-ros2 run wmx_r2_observe record_axes flower.csv 8 5
+ros2 run wmx_r2_observe record_axes shapes.csv 8 5
 ```
 
 ```bash
 source env.sh ~/ws-sync
-python3 sync/draw_flower.py
+python3 sync/draw_shapes.py
 ```
 
-For two trajectories, use `table-split` and `draw_flower.py split`. `table_to_rrd.py` prints how far the pen was from the line, and makes the recording:
+The table and the tip of the arm follow the same star, diamond, and circle. `shapes_to_rrd.py` prints how far the tip was from the mark on the table:
+
+```bash
+/opt/rerun-venv/bin/python sync/shapes_to_rrd.py shapes.csv
+```
+
+For two trajectories, use `table-split` and `draw_shapes.py split`, and record `split.csv`. With both files, `shapes_to_rrd.py` makes the recording:
+
+```bash
+/opt/rerun-venv/bin/python sync/shapes_to_rrd.py shapes.csv split.csv movensys-manipulator shapes.rrd
+```
+
+`draw_flower.py` is used in the same way. The arm draws small circles while the table moves on a large one, and together they draw a flower. `table_to_rrd.py` prints how far the pen was from the line, and makes the recording:
 
 ```bash
 /opt/rerun-venv/bin/python sync/table_to_rrd.py flower.csv
 /opt/rerun-venv/bin/python sync/table_to_rrd.py flower.csv movensys-manipulator table.rrd
 ```
 
-`spline_start` draws the same flower with the WMX3 API alone (`kind:=table`), to compare ways to start and stop. The modes are described at the top of `spline_start.cpp`:
+`spline_start` draws the flower, or the shapes with a file from `shapes.py`, with the WMX3 API alone (`kind:=table`), to compare ways to start and stop. The modes are described at the top of `spline_start.cpp`:
 
 ```bash
 python3 sync/flower.py flower-points.csv

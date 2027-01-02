@@ -1,4 +1,4 @@
-// Draws the flower of flower.py with the WMX3 API alone, to compare how the arm and the table are started and stopped.
+// Draws the flower of flower.py (or the shapes of shapes.py) with the WMX3 API alone, to compare how the arm and the table are started and stopped.
 // Usage: spline_start <CSV file of flower.py> <start> [stop]
 //   start: one      one spline for the 8 axes
 //          plain    a spline for the arm and one for the table, called one after the other
