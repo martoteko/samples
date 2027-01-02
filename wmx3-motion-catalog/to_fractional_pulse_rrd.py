@@ -43,11 +43,17 @@ def command_signals(path):
 def waveform_tab(title, group, start, end, link):
     window = rr.TimeRange(rr.TimeRangeBoundary.absolute(seconds=start * DT),
                           rr.TimeRangeBoundary.absolute(seconds=end * DT))
+    ranges = (
+        ([-0.5, 10.5], [-25, 825], [-120000, 120000], [-8e7, 8e7])
+        if group == "end0" else
+        ([6.5, 10.2] if start > 0 else [-0.5, 10.5], [-25, 825], [-380000, 120000], [-4e8, 4e8])
+    )
     return rrb.Vertical(*(
         rrb.TimeSeriesView(origin=f"/{group}/{signal}", name=label,
                            axis_x=rrb.TimeAxis(link=link, view_range=window),
+                           axis_y=rrb.ScalarAxis(range=bounds),
                            plot_legend=rrb.PlotLegend(visible=signal == "position"))
-        for signal, label in SIGNALS
+        for (signal, label), bounds in zip(SIGNALS, ranges)
     ), name=title)
 
 
