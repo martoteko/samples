@@ -1,0 +1,338 @@
+--- a/wmx_r2_package/CMakeLists.txt
++++ b/wmx_r2_package/CMakeLists.txt
+@@ -52,7 +52,7 @@
+   rclcpp rclcpp_action rclcpp_lifecycle std_msgs std_srvs control_msgs trajectory_msgs
+   wmx_r2_message)
+ target_include_directories(joint_trajectory_controller PRIVATE include ${WMX3_SDK_PATH}/include ${WMX3_SDK_PATH}/sample/Header)
+-target_link_libraries(joint_trajectory_controller coremotionapi advancedmotionapi ioapi wmx3api imdll)
++target_link_libraries(joint_trajectory_controller coremotionapi advancedmotionapi usermemoryapi ioapi wmx3api imdll)
+ target_link_directories(joint_trajectory_controller PRIVATE ${WMX3_SDK_PATH}/lib)
+ target_compile_definitions(joint_trajectory_controller PRIVATE WMX3_SDK_PATH="${WMX3_SDK_PATH}/")
+ 
+--- a/wmx_r2_package/include/joint_trajectory_controller.hpp
++++ b/wmx_r2_package/include/joint_trajectory_controller.hpp
+@@ -25,11 +25,11 @@
+ #include "WMX3Api.h"
+ #include "CoreMotionApi.h"
+ #include "AdvancedMotionApi.h"
++#include "UserMemoryApi.h"
+ 
+ class JointTrajectoryControllerApi
+ {
+ public:
+-  static constexpr int kSplineChannel = 0;
+   static constexpr unsigned int kMaxTrajectoryPoints = 1000;
+ 
+   explicit JointTrajectoryControllerApi(const rclcpp::Logger & logger);
+@@ -45,6 +45,26 @@
+ 
+   int setAxisSelection(const std::vector<int64_t> & axes, std::string & message);
+   int getInPos(bool & inPos, std::string & message);
++
++  // Two controllers start in the same cycle. Each one has two bits in the user memory (M):
++  // "goal" (bit + 4) is set when it has a trajectory, "armed" (bit) when its spline waits for the trigger.
++  // A spline is armed only when the partner has a goal too, and the trigger of both splines is
++  // "my armed bit AND the armed bit of the partner".
++  struct Sync
++  {
++    bool enabled = false;
++    unsigned int byte[2] = {0, 0};  // 0: this controller, 1: the partner.
++    unsigned char bit[2] = {0, 0};
++    std::vector<int64_t> partnerAxes;  // Stopped together with the own axes.
++  };
++  void setSplineChannel(int channel) {splineChannel_ = channel;}
++  void setSync(const Sync & sync) {sync_ = sync;}
++  bool synced() const {return sync_.enabled;}
++  enum Flag {Armed = 0, Goal = 4};
++  int setFlag(Flag flag, bool on, std::string & message);
++  int partnerFlag(Flag flag, bool & on, std::string & message);
++  int release(std::string & message);
++  int reached(const std::vector<double> & target, bool & reached, std::string & message);
+   int stop(std::string & message);
+ 
+   size_t axisCount() const {return axisCount_;}
+@@ -61,6 +81,8 @@
+   mutable std::mutex deviceMutex_;
+ 
+   size_t axisCount_ = 0;
++  int splineChannel_ = 0;
++  Sync sync_;
+ 
+   wmx3Api::AxisSelection axisSel_;
+   wmx3Api::AdvMotion::PointTimeSplineCommand splineCommand_;
+@@ -70,6 +92,7 @@
+   wmx3Api::WMX3Api wmx3Lib_;
+   wmx3Api::CoreMotion cm_;
+   wmx3Api::AdvancedMotion am_;
++  wmx3Api::UserMemory memory_;
+ };
+ 
+ class JointTrajectoryController : public rclcpp_lifecycle::LifecycleNode
+@@ -96,6 +119,9 @@
+   std::vector<std::string> jointNames_;
+   std::map<std::string, size_t> columnByName_;
+   std::string jointTrajectoryAction_;
++  double syncTimeout_ = 2.0;
++  int splineChannel_ = 0;
++  JointTrajectoryControllerApi::Sync sync_;
+ 
+   std::atomic<bool> isNodeActive_{false};
+   std::atomic<bool> goalRunning_{false};
+--- a/wmx_r2_package/src/joint_trajectory_controller.cpp
++++ b/wmx_r2_package/src/joint_trajectory_controller.cpp
+@@ -37,7 +37,7 @@
+ }  // namespace
+ 
+ JointTrajectoryControllerApi::JointTrajectoryControllerApi(const rclcpp::Logger & logger)
+-: logger_(logger), cm_(&wmx3Lib_), am_(&wmx3Lib_)
++: logger_(logger), cm_(&wmx3Lib_), am_(&wmx3Lib_), memory_(&wmx3Lib_)
+ {
+ }
+ 
+@@ -73,6 +73,7 @@
+ 
+   cm_ = CoreMotion(&wmx3Lib_);
+   am_ = AdvancedMotion(&wmx3Lib_);
++  memory_ = wmx3Api::UserMemory(&wmx3Lib_);
+ 
+   err = createSplineBuffer(message);
+   if (err != ErrorCode::None) {
+@@ -102,10 +103,10 @@
+ 
+ int JointTrajectoryControllerApi::createSplineBuffer(std::string & message)
+ {
+-  const int err = am_.advMotion->CreateSplineBuffer(kSplineChannel, kMaxTrajectoryPoints);
++  const int err = am_.advMotion->CreateSplineBuffer(splineChannel_, kMaxTrajectoryPoints);
+   if (err != ErrorCode::None) {
+     message = "Failed to create the spline buffer on channel " +
+-      std::to_string(kSplineChannel) + ". Error=" + std::to_string(err) +
++      std::to_string(splineChannel_) + ". Error=" + std::to_string(err) +
+       " (" + errorToString(err) + ")";
+     RCLCPP_ERROR(logger_, "%s", message.c_str());
+     return err;
+@@ -118,7 +119,7 @@
+ 
+ void JointTrajectoryControllerApi::freeSplineBuffer()
+ {
+-  const int err = am_.advMotion->FreeSplineBuffer(kSplineChannel);
++  const int err = am_.advMotion->FreeSplineBuffer(splineChannel_);
+   if (err != ErrorCode::None) {
+     RCLCPP_ERROR(
+       logger_, "Failed to free the spline buffer. Error=%d (%s)", err, errorToString(err).c_str());
+@@ -201,9 +202,19 @@
+     splineTimesMs_[i] = timesMs[i];
+   }
+ 
++  wmx3Api::TriggerEvents trigger;
++  trigger.numEvents = 1;
++  trigger.event[0].inputFunction = wmx3Api::TriggerEventInputFunction::AndMBit;
++  for (int i = 0; i < 2; ++i) {
++    trigger.event[0].input.andMBit.byteAddress[i] = sync_.byte[i];
++    trigger.event[0].input.andMBit.bitAddress[i] = sync_.bit[i];
++    trigger.event[0].input.andMBit.invert[i] = false;
++  }
++  trigger.event[0].outputFunction = wmx3Api::TriggerEventOutputFunction::TriggerMotion;
++
+   const int err = am_.advMotion->StartCSplinePos(
+-    kSplineChannel, &splineCommand_, static_cast<unsigned int>(positions.size()),
+-    splinePoints_.data(), splineTimesMs_.data());
++    splineChannel_, &splineCommand_, static_cast<unsigned int>(positions.size()),
++    splinePoints_.data(), splineTimesMs_.data(), sync_.enabled ? &trigger : nullptr);
+   if (err != ErrorCode::None) {
+     message = "StartCSplinePos failed. Error=" + std::to_string(err) +
+       " (" + errorToString(err) + ")";
+@@ -230,7 +241,9 @@
+   }
+ 
+   for (int i = 0; i < axisSel_.axisCount; ++i) {
+-    if (!status.axesStatus[axisSel_.axis[i]].inPos) {
++    const auto & axis = status.axesStatus[axisSel_.axis[i]];
++    // An armed spline is in position too, so the axis must also be idle.
++    if (!axis.inPos || (sync_.enabled && axis.opState != wmx3Api::OperationState::Idle)) {
+       return ErrorCode::None;
+     }
+   }
+@@ -243,7 +256,11 @@
+ {
+   std::lock_guard<std::mutex> lock(deviceMutex_);
+ 
+-  int err = cm_.motion->Stop(&axisSel_);
++  wmx3Api::AxisSelection all = axisSel_;
++  if (sync_.enabled) {
++    for (const int64_t axis : sync_.partnerAxes) {all.axis[all.axisCount++] = static_cast<int>(axis);}
++  }
++  int err = cm_.motion->Stop(&all);
+   if (err != ErrorCode::None) {
+     message = "Stop failed. Error=" + std::to_string(err) + " (" + errorToString(err) + ")";
+     RCLCPP_ERROR(logger_, "%s", message.c_str());
+@@ -261,12 +278,68 @@
+   return ErrorCode::None;
+ }
+ 
++int JointTrajectoryControllerApi::setFlag(Flag flag, bool on, std::string & message)
++{
++  std::lock_guard<std::mutex> lock(deviceMutex_);
++  const int err = memory_.SetMBit(sync_.byte[0], sync_.bit[0] + flag, on ? 1 : 0);
++  if (err != ErrorCode::None) {
++    message = "SetMBit failed. Error=" + std::to_string(err) + " (" + errorToString(err) + ")";
++  }
++  return err;
++}
++
++int JointTrajectoryControllerApi::partnerFlag(Flag flag, bool & on, std::string & message)
++{
++  std::lock_guard<std::mutex> lock(deviceMutex_);
++  unsigned char data = 0;
++  const int err = memory_.GetMBit(sync_.byte[1], sync_.bit[1] + flag, &data);
++  if (err != ErrorCode::None) {
++    message = "GetMBit failed. Error=" + std::to_string(err) + " (" + errorToString(err) + ")";
++  }
++  on = data != 0;
++  return err;
++}
++
++int JointTrajectoryControllerApi::release(std::string & message)
++{
++  // Stop() on a spline that still waits for its trigger blocks the engine, so let it start first.
++  std::lock_guard<std::mutex> lock(deviceMutex_);
++  for (int i = 0; i < 2; ++i) {
++    const int err = memory_.SetMBit(sync_.byte[i], sync_.bit[i], 1);
++    if (err != ErrorCode::None) {
++      message = "SetMBit failed. Error=" + std::to_string(err) + " (" + errorToString(err) + ")";
++      return err;
++    }
++  }
++  std::this_thread::sleep_for(std::chrono::milliseconds(5));
++  return memory_.SetMBit(sync_.byte[1], sync_.bit[1], 0);
++}
++
++int JointTrajectoryControllerApi::reached(
++  const std::vector<double> & target, bool & reached, std::string & message)
++{
++  std::lock_guard<std::mutex> lock(deviceMutex_);
++  CoreMotionStatus status;
++  const int err = cm_.GetStatus(&status);
++  if (err != ErrorCode::None) {
++    message = "GetStatus failed. Error=" + std::to_string(err) + " (" + errorToString(err) + ")";
++    return err;
++  }
++  reached = true;
++  for (size_t i = 0; i < axisCount_; ++i) {
++    reached = reached && std::abs(status.axesStatus[axisSel_.axis[i]].posCmd - target[i]) < 1e-5;
++  }
++  return ErrorCode::None;
++}
++
+ JointTrajectoryController::JointTrajectoryController()
+ : LifecycleNode("joint_trajectory_controller")
+ {
+   setRosParameter();
+ 
+   api_ = std::make_unique<JointTrajectoryControllerApi>(this->get_logger());
++  api_->setSplineChannel(splineChannel_);
++  api_->setSync(sync_);
+ 
+   RCLCPP_INFO(
+     this->get_logger(), "joint_trajectory_controller is unconfigured, waiting for configure...");
+@@ -298,6 +371,20 @@
+   jointTrajectoryAction_ = this->declare_parameter<std::string>(
+     "joint_trajectory_action", "/joint_trajectory_action/no_param");
+ 
++  splineChannel_ = static_cast<int>(this->declare_parameter<int64_t>("spline_channel", 0));
++  using Ints = std::vector<int64_t>;
++  const Ints ready = this->declare_parameter<Ints>("sync_ready_bit", Ints{});
++  const Ints partner = this->declare_parameter<Ints>("sync_partner_bit", Ints{});
++  sync_.partnerAxes = this->declare_parameter<Ints>("sync_partner_axes", Ints{});
++  syncTimeout_ = this->declare_parameter<double>("sync_timeout", 2.0);
++  sync_.enabled = ready.size() == 2 && partner.size() == 2;
++  if (sync_.enabled) {
++    sync_.byte[0] = static_cast<unsigned int>(ready[0]);
++    sync_.bit[0] = static_cast<unsigned char>(ready[1]);
++    sync_.byte[1] = static_cast<unsigned int>(partner[0]);
++    sync_.bit[1] = static_cast<unsigned char>(partner[1]);
++  }
++
+   if (!jointNames_.empty() && jointNames_.size() != jointAxes_.size()) {
+     RCLCPP_ERROR(
+       this->get_logger(),
+@@ -627,14 +714,57 @@
+   }
+ 
+   RCLCPP_INFO(this->get_logger(), "Command Start!!!");
+-  int err = api_->startCSplinePos(positions, timesMs, message);
++  ScopeExit clearFlags{[this]() {
++      std::string text;
++      if (api_->synced()) {
++        api_->setFlag(JointTrajectoryControllerApi::Armed, false, text);
++        api_->setFlag(JointTrajectoryControllerApi::Goal, false, text);
++      }
++    }};
++  const auto fail = [&](int code, bool armed) {
++      if (armed) {
++        std::string text;
++        if (api_->release(text) == ErrorCode::None) {api_->stop(text);}
++      }
++      RCLCPP_ERROR(this->get_logger(), "%s", message.c_str());
++      result->error_code = code;
++      result->error_string = message;
++      goalHandle->abort(result);
++    };
++  // Waits for a flag of the partner. Returns false when it does not come.
++  const auto waitForPartner = [&](JointTrajectoryControllerApi::Flag flag) {
++      const auto begin = std::chrono::steady_clock::now();
++      for (bool on = false; ; std::this_thread::sleep_for(std::chrono::milliseconds(1))) {
++        if (api_->partnerFlag(flag, on, message) != ErrorCode::None) {return false;}
++        if (on) {return true;}
++        const std::chrono::duration<double> waited = std::chrono::steady_clock::now() - begin;
++        if (waited.count() > syncTimeout_ || goalHandle->is_canceling() || !isNodeActive_.load()) {
++          message = "The partner controller did not get ready.";
++          return false;
++        }
++      }
++    };
++
++  int err = ErrorCode::None;
++  if (api_->synced()) {
++    err = api_->setFlag(JointTrajectoryControllerApi::Goal, true, message);
++    if (err != ErrorCode::None || !waitForPartner(JointTrajectoryControllerApi::Goal)) {
++      fail(FollowJointTrajectory::Result::INVALID_GOAL, false);
++      return;
++    }
++  }
++  err = api_->startCSplinePos(positions, timesMs, message);
+   if (err != ErrorCode::None) {
+-    RCLCPP_ERROR(this->get_logger(), "%s", message.c_str());
+-    result->error_code = err;
+-    result->error_string = message;
+-    goalHandle->abort(result);
++    fail(err, false);
+     return;
+   }
++  if (api_->synced()) {
++    err = api_->setFlag(JointTrajectoryControllerApi::Armed, true, message);
++    if (err != ErrorCode::None || !waitForPartner(JointTrajectoryControllerApi::Armed)) {
++      fail(FollowJointTrajectory::Result::INVALID_GOAL, true);
++      return;
++    }
++  }
+ 
+   while (true) {
+     if (!isNodeActive_.load()) {
+@@ -668,6 +798,17 @@
+     std::this_thread::sleep_for(std::chrono::milliseconds(10));
+   }
+ 
++  bool reached = true;
++  if (api_->synced()) {err = api_->reached(positions.back(), reached, message);}
++  if (err != ErrorCode::None || !reached) {
++    if (err == ErrorCode::None) {message = "Stopped before the end of the trajectory.";}
++    RCLCPP_ERROR(this->get_logger(), "%s", message.c_str());
++    result->error_code = FollowJointTrajectory::Result::PATH_TOLERANCE_VIOLATED;
++    result->error_string = message;
++    goalHandle->abort(result);
++    return;
++  }
++
+   result->error_code = FollowJointTrajectory::Result::SUCCESSFUL;
+   goalHandle->succeed(result);
+   RCLCPP_INFO(this->get_logger(), "Trajectory execution completed successfully");
