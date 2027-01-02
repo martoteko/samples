@@ -1,0 +1,58 @@
+# A six-axis arm with the WMX3 Robot Option
+
+This C++ sample moves a six-axis arm (Dobot CR3A) with the WMX3 Robot Option and records the command of the six joints in every engine cycle. It compares four ways to move the flange between two points that are 550 mm apart. It runs in Simulation only: it checks the loaded platform before it starts communication.
+
+Article: [Does the hand of a six-axis robot move straight when you give it only the destination?](https://teko.tokyo/en/wmx3/samples/robot-line/)
+
+## What you need
+
+- Ubuntu 24.04 (x86_64) with WMX3 3.7 for Linux and its Robot Option. [`setup-linux.sh`](../wmx3-single-axis/setup-linux.sh) installs both in `/opt/wmx3`.
+- g++, and Python 3 with NumPy for the measurement
+- `rerun-sdk==0.47.0` for the recording
+
+The parameter files of the arm come from WMX R2, and its 3D model comes from another repository of Movensys. Neither is included here.
+
+```bash
+git clone https://github.com/movensys/wmx-r2.git
+git -C wmx-r2 checkout ae97abcc2eea1bced7c870d0d37afe61568fa488
+git clone https://github.com/movensys/movensys-manipulator.git
+```
+
+## Run
+
+Stop any other WMX3 session first. Run as root, as for the other Linux samples. `P` is the folder with the two parameter files.
+
+```bash
+./build.sh
+mkdir -p logs
+P=wmx-r2/wmx_r2_package/example
+build/robot /opt/wmx3 $P/cr3a_wmx_parameters_deg.xml $P/cr3a_robot_option_parameters.xml logs joints line line-s points
+python3 measure.py logs/*.csv
+python3 to_rrd.py logs movensys-manipulator robot-line.rrd
+```
+
+A run never overwrites a CSV file. `line.2` runs the mode `line` again and writes `line-2.csv`.
+
+| Mode | Move from A to B |
+| --- | --- |
+| `joints` | `StartPTPPos` with the joint angles of B |
+| `line` | Line motion, trapezoidal speed |
+| `line-s` | Line motion, S-curve speed |
+| `points` | 31 points on the line, converted to joint angles and sent as one spline |
+
+These modes are used for the [feature guide](https://teko.tokyo/en/wmx3/features/robot-option/).
+
+| Mode | What it does |
+| --- | --- |
+| `arc`, `cspline`, `bspline` | Other paths from A to B |
+| `override`, `stop`, `pause` | Changes the speed of the line, stops it, or pauses and resumes it |
+| `far` | Starts a line to a pose that the arm cannot reach |
+| `second` | Sends a second line while the first one is running |
+| `reach` | Shows that the result of the inverse kinematics depends on the present pose |
+| `poses` | Shows the reported pose with a tool and a work coordinate |
+
+`to_paths.py` writes the positions of the five paths (`joints`, `line`, `arc`, `cspline`, `bspline`) into the small CSV file of the figure in the guide.
+
+`measure.py` calculates the position of the flange from the joint angles by itself ([`kinematics.py`](../wmx3-r2/arm/kinematics.py)). It does not use the pose that WMX3 reports.
+
+The values are commands in Simulation. They do not show how a real arm follows them.

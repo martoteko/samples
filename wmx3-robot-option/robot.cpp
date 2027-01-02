@@ -1,0 +1,354 @@
+// Moves a six-axis arm (Dobot CR3A) with the WMX3 Robot Option and records the command of the six joints in every engine cycle.
+// Usage: robot <WMX3 directory> <axis parameter file> <robot parameter file> <output directory> <mode>...
+//   A to B, 550 mm apart:
+//     joints      StartPTPPos with the joint angles of B
+//     line        a line motion, trapezoidal speed
+//     line-s      a line motion, S-curve speed
+//     points      31 points on the line, converted to joint angles and sent as one spline of the AdvancedMotion API
+//   Other motions and checks, for the guide:
+//     arc cspline bspline   from A through the same two points to B
+//     override    the line, at 30 % of the speed for a second in the middle
+//     stop        StopMotion in the middle of the line
+//     pause       PauseMotion in the middle of the line, and ResumeMotion after half a second
+//     far         a line to a pose that the arm cannot reach
+//     second      a second line while the first one is still running
+//     reach       whether the joint angles of A and B are found, from three poses of the arm (no CSV file)
+//     poses       how the tool and work coordinates change the pose that is reported (no CSV file)
+// Simulation only. The files are never overwritten.
+#include <AdvancedMotionApi.h>
+#include <LogApi.h>
+#include <RobotMotionApi.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace wmx3Api;
+using namespace std::chrono_literals;
+using coordinate::CartesianPose;
+
+constexpr int joint_count = 6;
+struct Angles { double value[joint_count]; };
+constexpr Angles ready{{0, 0, -90, 0, 90, 0}};  // The flange points down [deg].
+
+void check(int code, const std::string& operation) {
+    if (code == 0) return;
+    char text[256] = "";
+    kinematics::Kinematics::ErrorToString(code, text, sizeof(text));
+    throw std::runtime_error(operation + ": WMX3 error " + std::to_string(code) + " " + text);
+}
+
+// The memory log of the six joints, from Start to Save.
+class Recorder {
+public:
+    explicit Recorder(WMX3Api& api) : log(&api) {
+        check(log.OpenMemoryLogBuffer(0), "OpenMemoryLogBuffer");
+        const int selected[joint_count] = {0, 1, 2, 3, 4, 5};
+        AxisSelection axes(joint_count, selected);
+        MemoryLogOptions options;
+        check(log.SetMemoryLog(0, &axes, &options), "SetMemoryLog");
+        check(log.StartMemoryLog(0), "StartMemoryLog");
+        reader = std::thread([this] {
+            auto data = std::make_unique<MemoryLogData>();
+            while (!done) {
+                do {
+                    if (log.GetMemoryLogData(0, data.get()) != 0 || data->overflowFlag) failed = true;
+                    for (unsigned int n = 0; n < static_cast<unsigned int>(data->count); ++n) frames.push_back(data->logData[n]);
+                } while (!failed && data->count == constants::maxMemLogDataSize);
+                std::this_thread::sleep_for(5ms);
+            }
+        });
+        std::this_thread::sleep_for(100ms);
+    }
+    ~Recorder() {
+        finish();
+        log.StopMemoryLog(0);
+        std::this_thread::sleep_for(20ms);
+        log.CloseMemoryLogBuffer(0);
+        std::this_thread::sleep_for(20ms);
+    }
+    void save(const std::filesystem::path& path) {
+        std::this_thread::sleep_for(300ms);
+        finish();
+        if (failed) throw std::runtime_error("The memory log is incomplete");
+        std::ofstream csv(path);
+        csv << "cycle";
+        for (const char* name : {"position", "velocity"})
+            for (int i = 1; i <= joint_count; ++i) csv << ",joint" << i << '_' << name;
+        csv << '\n' << std::fixed << std::setprecision(9);
+        for (std::size_t n = 0; n < frames.size(); ++n) {
+            if (n && frames[n].cycleCounter != frames[n - 1].cycleCounter + 1) throw std::runtime_error("Cycle gap in the memory log");
+            csv << n;
+            for (int i = 0; i < joint_count; ++i) csv << ',' << frames[n].logAxisData[i].commandPos;
+            for (int i = 0; i < joint_count; ++i) csv << ',' << frames[n].logAxisData[i].commandVelocity;
+            csv << '\n';
+        }
+        csv.close();
+        if (!csv) throw std::runtime_error("Cannot write " + path.string());
+        std::cout << "  " << path.string() << ", " << frames.size() << " cycles\n";
+    }
+
+private:
+    void finish() {
+        done = true;
+        if (reader.joinable()) reader.join();
+    }
+    Log log;
+    std::thread reader;
+    std::vector<MemoryLogDatas> frames;
+    std::atomic<bool> done{false}, failed{false};
+};
+
+void print(const char* name, const CartesianPose& p) {
+    std::cout << "  " << name << std::fixed << std::setprecision(3) << ": x " << p.point.x << " y " << p.point.y << " z " << p.point.z
+              << " u " << p.rotation.u << " v " << p.rotation.v << " w " << p.rotation.w << '\n';
+}
+
+void run(int argc, char** argv) {
+    const std::filesystem::path folder = argv[4];
+    WMX3Api api;
+    const std::string sdk = std::string(argv[1]) + "/";  // CreateDevice needs the slash at the end.
+    check(api.CreateDevice(sdk.c_str(), DeviceType::DeviceTypeNormal, 10000), "CreateDevice");
+    struct Device {
+        WMX3Api& api;
+        bool communicating = false;
+        ~Device() {
+            if (communicating) api.StopCommunication();
+            api.CloseDevice();
+        }
+    } device{api};
+    ModulesInfoA modules;
+    check(api.GetModulesInfo(&modules), "GetModulesInfo");
+    for (int i = 0; i < modules.numOfModule; ++i) {
+        if (modules.modules[i].type == ModuleType::Platform && modules.modules[i].id != ModuleId::SimuPlatform)
+            throw std::runtime_error("Only the simulation platform is supported");
+    }
+    EngineStatus engine;
+    check(api.GetEngineStatus(&engine), "GetEngineStatus");
+    if (engine.state == EngineState::Communicating) throw std::runtime_error("Another WMX3 session is running");
+
+    // The axis parameters turn the encoder counts into degrees. The robot parameters describe the arm.
+    RobotMotion robot(&api);
+    check(robot.mCoreMotion.config->ImportAndSetAll(argv[2]), "ImportAndSetAll");
+    check(api.StartCommunication(10000), "StartCommunication");
+    device.communicating = true;
+    RobotMotionParam param;
+    check(robot.mRobotConfig.ImportParamXML(argv[3], param), "ImportParamXML");
+    param.robotParam.toolCoordinate[0] = CartesianPose();  // Control the flange itself.
+    param.profile.velOverride = param.profile.accOverride = 1;  // The file has 0.1.
+    param.profile.toolLinearVelocity = 275;      // [mm/s], so that 550 mm take 3 s
+    param.profile.toolLinearAcceleration = 275;  // [mm/s^2]
+    for (int i = 0; i < joint_count; ++i) param.profile.jointVelocity[i] = param.profile.jointAcceleration[i] = 40;  // [deg/s], [deg/s^2]
+    check(robot.mKinematics.SetRobotParam(param.robotParam), "SetRobotParam");
+    const int id = param.robotParam.robotId;
+    auto& arm = robot.mKinematics;
+
+    for (int i = 0; i < joint_count; ++i) check(robot.mCoreMotion.axisControl->SetServoOn(i, 1, 5000), "SetServoOn");
+
+    RobotStatus status;
+    auto pose = [&] {
+        robot.UpdateRobotStatus(id, status);
+        return status.stateCommand.toolPose[0];
+    };
+    auto to_angles = [&](const Angles& target) {
+        check(arm.StartPTPPos(PtpMotionParam::PtpPosParam(param.robotParam, param.profile, target.value)), "StartPTPPos");
+        check(arm.Wait(id), "Wait");
+    };
+    auto angles_of = [&](const CartesianPose& target) {
+        Angles angles;
+        check(arm.CalcInverseKinematics(id, target, angles.value, joint_count), "CalcInverseKinematics");
+        return angles;
+    };
+    auto start_line = [&](const CartesianPose& target) {
+        check(arm.SetMotion(id, TrajectoryMotionParam::TrajectoryLineMotionParam(param.profile, target)), "SetMotion");
+        check(arm.StartMotion(id), "StartMotion");
+    };
+
+    to_angles(ready);
+    CartesianPose a = pose(), b = a;
+    a.point.x = b.point.x = 330;
+    a.point.z = b.point.z = 250;
+    a.point.y = 250;
+    b.point.y = -300;
+    // Found here, while the arm is at "ready": from A, the calculation fails for B (see the mode "reach").
+    const Angles angles_a = angles_of(a), angles_b = angles_of(b);
+    constexpr unsigned int point_count = 31;
+    std::vector<AdvMotion::SplinePoint> points(point_count);
+    std::vector<double> milliseconds(point_count);
+    for (unsigned int n = 0; n < point_count; ++n) {
+        const double t = n / (point_count - 1.0);
+        CartesianPose target = a;
+        target.point.y += (b.point.y - a.point.y) * t * t * t * (10 - 15 * t + 6 * t * t);  // Starts and ends without acceleration.
+        const Angles angles = angles_of(target);
+        std::copy(std::begin(angles.value), std::end(angles.value), points[n].pos);
+        milliseconds[n] = 3000 * t;
+    }
+    // Two points beside the line, for the curves.
+    std::vector<CartesianPose> between(2, a);
+    between[0].point.x = 400;
+    between[0].point.y = 80;
+    between[1].point.x = 260;
+    between[1].point.y = -130;
+
+    auto curve = [&](auto motion) {
+        std::vector<CartesianPose> through = between;
+        through.insert(through.begin(), a);
+        through.push_back(b);
+        coordinate::PoseArray poses;
+        poses.numPoints = static_cast<int>(through.size());
+        poses.poseArray = through.data();
+        check(arm.SetMotion(id, motion, poses), "SetMotion");
+        check(arm.StartMotion(id), "StartMotion");
+        check(arm.Wait(id), "Wait");
+    };
+
+    const std::map<std::string, std::function<void()>> motions{
+        {"joints", [&] { to_angles(angles_b); }},
+        {"line", [&] { start_line(b); check(arm.Wait(id), "Wait"); }},
+        {"line-s", [&] {
+            auto trapezoidal = param.profile.profileType;
+            param.profile.profileType = ProfileType::SCurve;
+            start_line(b);
+            param.profile.profileType = trapezoidal;
+            check(arm.Wait(id), "Wait");
+        }},
+        {"points", [&] {
+            AdvancedMotion advanced(&api);
+            AdvMotion::PointTimeSplineCommand spline;
+            spline.dimensionCount = joint_count;
+            for (int i = 0; i < joint_count; ++i) spline.axis[i] = i;
+            check(advanced.advMotion->CreateSplineBuffer(0, 1000), "CreateSplineBuffer");
+            check(advanced.advMotion->StartCSplinePos(0, &spline, point_count, points.data(), milliseconds.data(), nullptr), "StartCSplinePos");
+            AxisSelection axes(joint_count, spline.axis);
+            check(robot.mCoreMotion.motion->Wait(&axes), "Wait");
+            check(advanced.advMotion->FreeSplineBuffer(0), "FreeSplineBuffer");
+        }},
+        {"arc", [&] {
+            CartesianPose middle = a;
+            middle.point.x = 430;
+            middle.point.y = -25;
+            coordinate::PoseArray poses;
+            poses.numPoints = 1;
+            poses.poseArray = &middle;
+            check(arm.SetMotion(id, TrajectoryMotionParam::TrajectoryArcMotionParam(param.profile, b), poses), "SetMotion");
+            check(arm.StartMotion(id), "StartMotion");
+            check(arm.Wait(id), "Wait");
+        }},
+        {"cspline", [&] { curve(TrajectoryMotionParam::TrajectoryCSplineMotionParam(param.profile)); }},
+        {"bspline", [&] { curve(TrajectoryMotionParam::TrajectoryBSplineMotionParam(param.profile)); }},
+        {"override", [&] {
+            start_line(b);
+            std::this_thread::sleep_for(1300ms);
+            check(arm.OverrideVelocityByRatio(id, 0.3, 1, 1), "OverrideVelocityByRatio");
+            std::this_thread::sleep_for(1s);
+            check(arm.OverrideVelocityByRatio(id, 1, 1, 1), "OverrideVelocityByRatio");
+            check(arm.Wait(id), "Wait");
+        }},
+        {"stop", [&] {
+            start_line(b);
+            std::this_thread::sleep_for(1500ms);
+            check(arm.StopMotion(id), "StopMotion");
+            std::cout << "  Wait returns " << arm.Wait(id) << '\n';
+            print("stopped at", pose());
+        }},
+        {"pause", [&] {
+            start_line(b);
+            std::this_thread::sleep_for(1500ms);
+            check(arm.PauseMotion(id), "PauseMotion");
+            std::this_thread::sleep_for(1500ms);
+            pose();
+            std::cout << "  motion state " << status.motionState << '\n';
+            check(arm.ResumeMotion(id), "ResumeMotion");
+            check(arm.Wait(id), "Wait");
+        }},
+        {"far", [&] {
+            CartesianPose target = a;
+            target.point.y = 900;
+            double angles[joint_count];
+            std::cout << "  CalcInverseKinematics returns " << arm.CalcInverseKinematics(id, target, angles, joint_count) << '\n';
+            const int set = arm.SetMotion(id, TrajectoryMotionParam::TrajectoryLineMotionParam(param.profile, target));
+            const int start = arm.StartMotion(id);
+            const int wait = arm.Wait(id);
+            print("stopped at", pose());
+            std::cout << "  SetMotion " << set << ", StartMotion " << start << ", Wait " << wait << ", state " << status.motionState
+                      << ", error " << status.motionErrorInfo.errorCode << " on joint " << status.motionErrorInfo.errorJoint << '\n';
+            const int refused = arm.StartPTPPos(PtpMotionParam::PtpPosParam(param.robotParam, param.profile, ready.value));
+            std::cout << "  the next StartPTPPos returns " << refused << '\n';
+            arm.ClearMotion(id);
+            check(arm.ClearMotionError(id), "ClearMotionError");
+            std::this_thread::sleep_for(500ms);
+        }},
+        {"second", [&] {
+            start_line(b);
+            std::this_thread::sleep_for(1s);
+            std::cout << "  SetMotion returns " << arm.SetMotion(id, TrajectoryMotionParam::TrajectoryLineMotionParam(param.profile, a)) << '\n';
+            check(arm.Wait(id), "Wait");
+        }},
+    };
+
+    for (int n = 5; n < argc; ++n) {
+        const std::string mode = argv[n];
+        std::cout << mode << std::endl;
+        if (mode == "poses") {
+            to_angles(ready);
+            print("flange", pose());
+            check(arm.SetToolCoordinate(id, CartesianPose(0, 0, 134, 0, 0, 0)), "SetToolCoordinate");
+            print("tool z 134", pose());
+            check(arm.SetWorkCoordinate(id, CartesianPose(300, 0, 0, 0, 0, 90)), "SetWorkCoordinate");
+            print("and work x 300 w 90", pose());
+            check(arm.SetToolCoordinate(id, CartesianPose()), "SetToolCoordinate");
+            check(arm.SetWorkCoordinate(id, CartesianPose()), "SetWorkCoordinate");
+            continue;
+        }
+        if (mode == "reach") {
+            for (const auto& [name, start] : {std::pair{"ready", ready}, std::pair{"A", angles_a}, std::pair{"B", angles_b}}) {
+                to_angles(start);
+                double angles[joint_count];
+                const int first = arm.CalcInverseKinematics(id, a, angles, joint_count);
+                const int second = arm.CalcInverseKinematics(id, b, angles, joint_count);
+                std::cout << "  from " << name << ": A " << first << ", B " << second << '\n';
+            }
+            std::cout << "  StartPTPPos from B with the pose of A returns "
+                      << arm.StartPTPPos(PtpMotionParam::PtpPosParam(param.robotParam, param.profile), a) << '\n';
+            continue;
+        }
+        // "line.2" runs the mode "line" and writes line-2.csv.
+        const auto dot = mode.find('.');
+        const auto motion = motions.find(mode.substr(0, dot));
+        if (motion == motions.end()) throw std::runtime_error("Unknown mode: " + mode);
+        const auto path = folder / (motion->first + (dot == std::string::npos ? "" : "-" + mode.substr(dot + 1)) + ".csv");
+        if (std::filesystem::exists(path)) throw std::runtime_error("Output exists: " + path.string());
+        to_angles(ready);
+        to_angles(angles_a);
+        std::this_thread::sleep_for(200ms);
+        Recorder recorder(api);
+        motion->second();
+        recorder.save(path);
+    }
+    to_angles(ready);
+}
+
+int main(int argc, char** argv) {
+    if (argc < 6) {
+        std::cerr << "Usage: robot <WMX3 directory> <axis parameter file> <robot parameter file> <output directory> <mode>..." << std::endl;
+        return 2;
+    }
+    try {
+        run(argc, argv);
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << std::endl;
+        return 1;
+    }
+}
