@@ -80,6 +80,10 @@ static void add_profiles(Catalog& m) {
 
     m["fraction-trapezoidal"] = {1, move(10, trapezoid(777, 100000))};
     m["fraction-cti"] = {1, move(10, cti(777, 100000))};
+    auto with_end_velocity = Profile::SetupTrapezoidal(777, 100000, 100000, 0, 300);
+    m["fraction-trapezoidal-end300"] = {1, move(10, with_end_velocity)};
+    with_end_velocity.type = ProfileType::CycleTimeIndependentTrapezoidal;
+    m["fraction-cti-end300"] = {1, move(10, with_end_velocity)};
     m["fraction-trapezoidal-long"] = {1, move(1000, trapezoid(777, 100000))};
     m["fraction-cti-long"] = {1, move(1000, cti(777, 100000))};
 

@@ -272,6 +272,46 @@ static void add_sync_cyclic(Catalog& m) {
             throw std::runtime_error("Output already exists");
         *points = read_trajectory(dir / "points.csv");
     }};
+    // Replay interval displacements of the continuous trapezoid, holding the target after it ends.
+    const auto sampled_trapezoid = [](double end_velocity) {
+        return [=](S& s) {
+            if (s.cycle_ms != 1.0) throw std::runtime_error("Expected a 1 ms cycle");
+            constexpr double target = 10, velocity = 777, acceleration = 100000, dt = 0.001;
+            const double acceleration_time = velocity / acceleration;
+            const double deceleration_time = (velocity - end_velocity) / acceleration;
+            const double acceleration_distance = velocity * acceleration_time / 2;
+            const double deceleration_distance = (velocity + end_velocity) * deceleration_time / 2;
+            const double cruise_time = (target - acceleration_distance - deceleration_distance) / velocity;
+            const double deceleration_start = acceleration_time + cruise_time;
+            const double finish = deceleration_start + deceleration_time;
+
+            const auto position = [&](double t) {
+                if (t <= acceleration_time) return acceleration * t * t / 2;
+                if (t <= deceleration_start) return acceleration_distance + velocity * (t - acceleration_time);
+                if (t >= finish) return target;
+                const double remaining = finish - t;
+                return target - end_velocity * remaining - acceleration * remaining * remaining / 2;
+            };
+            const int cycles = static_cast<int>(std::ceil(finish / dt)) + 6;
+            std::vector<CyclicBufferSingleAxisCommand> commands(cycles);
+            for (int k = 0; k < cycles; ++k) {
+                commands[k].type = CyclicBufferCommandType::RelativePos;
+                commands[k].command = position((k + 1) * dt) - position(k * dt);
+                commands[k].intervalCycles = 1;
+            }
+
+            Stream b(s);
+            check(b.buffer.AddCommand(0, commands.data(), cycles), "AddCommand");
+            s.must("Execute", [&] { return b.buffer.Execute(0); });
+            s.until("last point", [&](const auto& x) {
+                return std::abs(x.axesStatus[0].posCmd - target) < 1e-7
+                    && b.status().remainCount == 0;
+            });
+        };
+    };
+    m["fraction-sampled"] = {1, sampled_trapezoid(0)};
+    m["fraction-sampled-end300"] = {1, sampled_trapezoid(300)};
+
     const auto refill = [](bool late, double max_acc) {
         return [=](S& s) {
             Stream b(s);

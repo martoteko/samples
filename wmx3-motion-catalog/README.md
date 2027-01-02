@@ -67,6 +67,22 @@ the largest distance at the same time for each segment, and writes the recording
 /opt/rerun-venv/bin/python to_spline_move_rrd.py logs spline-move-point.rrd
 ```
 
+## Fractional pulses and end velocity
+
+Run the normal trapezoid, the cycle-time-independent trapezoid, and the sampled
+continuous trapezoid replayed through `CyclicBuffer`. The two sets request 0 and
+300 at the endpoint. In each case the target position is 10 and the command
+period is 1 ms. These modes look at a single move and do not queue a successor.
+
+```powershell
+.\build\motion.exe $sdk logs fraction-trapezoidal fraction-cti fraction-sampled fraction-trapezoidal-end300 fraction-cti-end300 fraction-sampled-end300
+python to_fractional_pulse_rrd.py logs fractional-pulse.rrd
+```
+
+The recording overlays the three command trajectories. Velocity is read from
+the command log. Acceleration and jerk are derived using backward differences
+at 1 ms. The unprivileged Linux launcher below can run the same modes.
+
 ## Linux
 
 The same source also builds on x86_64 Linux. Install WMX3 and the Rerun environment with [`setup-linux.sh`](../wmx3-single-axis/setup-linux.sh) of the single-axis sample, then run:
