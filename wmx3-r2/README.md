@@ -1,6 +1,6 @@
 # WMX R2 (ROS 2) in Simulation
 
-This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has nineteen experiments: a reaction like that of a person, which slows down first and keeps looking for a better way (`arm/reflex_box.py`), a box that moves toward the arm (`arm/moving_box.py`), a box that the arm goes around without a stop (`arm/dodge_box.py`), a sphere with bumps (`arm/bumpy_sphere.py`), a path that is corrected with a distance sensor (`arm/follow_sphere.py`), a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
+This package sends ROS 2 commands to the [WMX R2](https://github.com/movensys/wmx-r2) nodes and records axes 0 and 1 in every engine cycle with the WMX3 memory log. It has twenty-one experiments: two arms that mirror each other and an arm that works with an XY table (`sync/`), a reaction like that of a person, which slows down first and keeps looking for a better way (`arm/reflex_box.py`), a box that moves toward the arm (`arm/moving_box.py`), a box that the arm goes around without a stop (`arm/dodge_box.py`), a sphere with bumps (`arm/bumpy_sphere.py`), a path that is corrected with a distance sensor (`arm/follow_sphere.py`), a new destination without a stop (`arm/redirect_arm.py`), an output that switches at chosen places of a trajectory (`arm/dispense_sphere.py`), a trajectory on a busy computer (`arm/busy_sphere.py`), a tool that traces a sphere along its normal (`arm/trace_sphere.py`), a box above another one (`arm/two_boxes.py`), a box that appears while the arm is moving (`arm/sudden_box.py`), the same arm moving around a box with MoveIt 2 (`arm/avoid_box.py`), a six-axis arm shown in 3D (`arm/`), a move sent with the `ros2` command line, a service that moves two axes, the time stamp of `cmd_vel`, the first point of a trajectory, a goal that is stopped midway, and the goal after a servo-off.
 
 It runs in **Simulation only** and refuses any other platform. Stop any other WMX3 session first.
 
@@ -115,6 +115,119 @@ ros2 run wmx_r2_observe record_cycles cycles-31.csv    # then: python3 arm/move_
 ```
 
 With 3 points the acceleration jumps from 0 to 0.94 rad/s² when the move starts, and back when it ends. With 31 points it starts and ends near 0. At `31 31 1.5`, half the time, the joints reach 5.9 rad/s² and WMX R2 reports no error.
+
+## An arm with an XY table, and two arms (`sync/`)
+
+`sync/` adds axes next to the arm. **Simulation only: nothing checks for collisions.** `make_config.py` writes the configuration from the CR3A example of WMX R2, and `sync.launch.py` starts it.
+
+| Kind | Axes | Trajectory controllers |
+| --- | --- | --- |
+| `table` | arm 0-5, XY table 6-7 [m] | one for 8 axes |
+| `table-split` | the same | one for the arm, one for the table |
+| `table-nine` | nine axes | one, which WMX R2 refuses ("the SDK allows 8 spline dimensions") |
+| `twin` | arm 0-5, arm 6-11 | two that start in the same cycle |
+| `twin-free` | the same | two without the common start |
+
+`table` and `table-nine` run with WMX R2 as it is. The others need `sync/wmx-r2-sync.patch`, because the controller always uses spline channel 0. Keep the changed WMX R2 in a workspace of its own:
+
+```bash
+mkdir -p ~/ws-sync/src
+git clone https://github.com/movensys/wmx-r2 ~/ws-sync/src/wmx-r2
+git -C ~/ws-sync/src/wmx-r2 checkout ae97abcc2eea1bced7c870d0d37afe61568fa488
+git -C ~/ws-sync/src/wmx-r2 apply "$PWD/sync/wmx-r2-sync.patch"
+ln -s "$PWD" ~/ws-sync/src/wmx3-r2
+cd ~/ws-sync
+source /opt/ros/jazzy/setup.bash
+colcon build --packages-select wmx_r2_message wmx_r2_package wmx_r2_observe
+```
+
+The patch adds these parameters to `joint_trajectory_controller`. Without them it works as before.
+
+| Parameter | Meaning |
+| --- | --- |
+| `spline_channel` | spline channel, 0 by default |
+| `sync_ready_bit`, `sync_partner_bit` | `[byte, bit]` in the user memory (M) for this controller and for its partner. `bit + 4` is used too, so `bit` is 0 to 3 |
+| `sync_partner_axes` | axes that stop together with the own axes |
+| `sync_timeout` | seconds to wait for the partner, 2.0 by default |
+
+A controller with a goal waits until its partner has a goal too. Then both splines are armed with the same trigger, "my bit AND the bit of the partner", and start in the same cycle. If the partner gets no goal, nothing moves and the goal is aborted. A goal counts for one start only, so a controller that finishes first cannot start again alone while its partner is still moving. If one goal is canceled, all axes stop and the goal of the partner is aborted.
+
+**Do not call `Stop` on a spline that waits for its trigger.** With WMX3 3.7.0.0 on Linux it blocked the engine, and every call after it timed out. The patch lets the spline start and stops it after 5 ms.
+
+### The arm and the table
+
+Start the launch file in one terminal, the recorder in another one, and the drawing in a third one. The last number of the recorder is the seconds without motion after which it ends. The drawing starts three seconds after the arm reached its first point, so use 5:
+
+```bash
+source env.sh ~/ws-sync
+python3 sync/make_config.py table config
+ros2 launch sync/sync.launch.py kind:=table
+```
+
+```bash
+source env.sh ~/ws-sync
+ros2 run wmx_r2_observe record_axes shapes.csv 8 5
+```
+
+```bash
+source env.sh ~/ws-sync
+python3 sync/draw_shapes.py
+```
+
+The table and the tip of the arm follow the same star, diamond, and circle. `shapes_to_rrd.py` prints how far the tip was from the mark on the table:
+
+```bash
+/opt/rerun-venv/bin/python sync/shapes_to_rrd.py shapes.csv
+```
+
+For two trajectories, use `table-split` and `draw_shapes.py split`, and record `split.csv`. With both files, `shapes_to_rrd.py` makes the recording:
+
+```bash
+/opt/rerun-venv/bin/python sync/shapes_to_rrd.py shapes.csv split.csv movensys-manipulator shapes.rrd
+```
+
+`draw_flower.py` is used in the same way. The arm draws small circles while the table moves on a large one, and together they draw a flower. `table_to_rrd.py` prints how far the pen was from the line, and makes the recording:
+
+```bash
+/opt/rerun-venv/bin/python sync/table_to_rrd.py flower.csv
+/opt/rerun-venv/bin/python sync/table_to_rrd.py flower.csv movensys-manipulator table.rrd
+```
+
+`spline_start` draws the flower, or the shapes with a file from `shapes.py`, with the WMX3 API alone (`kind:=table`), to compare ways to start and stop. The modes are described at the top of `spline_start.cpp`:
+
+```bash
+python3 sync/flower.py flower-points.csv
+ros2 run wmx_r2_observe spline_start flower-points.csv trigger all
+```
+
+Restart the launch file after the mode `waiting`.
+
+### Two arms
+
+```bash
+source env.sh ~/ws-sync
+python3 sync/make_config.py twin config
+ros2 launch sync/sync.launch.py kind:=twin
+```
+
+```bash
+source env.sh ~/ws-sync
+ros2 run wmx_r2_observe record_axes together.csv 12 5
+```
+
+```bash
+source env.sh ~/ws-sync
+python3 sync/draw_mirror.py
+```
+
+Record `free.csv` with `twin-free` in the same way. Then:
+
+```bash
+/opt/rerun-venv/bin/python sync/mirror_to_rrd.py together.csv free.csv
+/opt/rerun-venv/bin/python sync/mirror_to_rrd.py together.csv free.csv movensys-manipulator mirror.rrd
+```
+
+`draw_mirror.py cancel 3.5` cancels the goal of the left arm on the way, `left` sends only one trajectory, and `refused` sends the right arm a trajectory that WMX3 refuses.
 
 ## A tool along the normal of a sphere
 
@@ -370,6 +483,49 @@ python3 arm/two_boxes.py 0.25 1
 `python3 arm/plan_two_boxes.py plans.csv` only asks for 40 plans at each of six spaces, without moving the arm. In three such runs (120 plans each), the hand went between the boxes 63 times at 40 cm, 8 times at 25 cm, and never at 20 cm; it usually goes around the near side. With the waypoint, the arm also goes through 16 cm.
 
 MoveIt 2 keeps a box after the program ends, so the program removes the upper box at the end. If you stop it by force, restart `moveit.launch.py`.
+
+## A plate that stays level
+
+`arm/level_plate.py` attaches a plate to the hand and lets MoveIt 2 carry it around the box. The plate stays level because of an orientation constraint on the path (`path_constraints`). **Simulation only: nothing holds the plate.** Start `./launch.sh arm` and `arm/moveit/moveit.launch.py` as above, then, each in its own terminal:
+
+```bash
+ros2 run wmx_r2_observe record_cycles level.csv 8
+python3 arm/level_plate.py 5 4
+```
+
+The arguments are the largest tilt in degrees (0: no condition), the number of searches that MoveIt 2 runs at the same time (by default it also joins parts of the paths they find), and a number of tests. With a number of tests, the arm only goes to the start, and the program prints statistics of the plans.
+
+```bash
+/opt/rerun-venv/bin/python arm/level_to_rrd.py movensys-manipulator level.csv                    # prints the values
+/opt/rerun-venv/bin/python arm/level_to_rrd.py movensys-manipulator none.csv level.csv level.rrd # no condition, and level
+```
+
+| Tilt, searches at once | Plans found | Planning [s] | Motion [s] | Largest tilt [deg] |
+| --- | ---: | ---: | ---: | ---: |
+| no condition, 1 | 73 of 100 | 0.05 | 5.1 | 14 to 110 |
+| 5, 1 | 30 of 30 | 1.2 | 8.2 | 0.4 to 4.5 |
+| 5, 4 | 30 of 30 | 2.6 | 6.0 | 0.4 to 4.5 |
+| 10, 4 | 30 of 30 | 1.3 | 5.5 | 2.4 to 8.6 |
+| 2, 4 | 30 of 30 | 5.1 | 6.6 | 0.1 to 1.9 |
+
+The times are medians. MoveIt 2 checks the tolerance on each of two axes, so the program divides the tilt by the square root of 2. Without that, 17 of 30 plans for 5 degrees tilted more, up to 6.4 degrees. In ten runs on WMX3, the plate tilted 2.7 to 4.5 degrees. With the acceleration at the center of its upper side included, it was 5.0 to 8.1 degrees, and up to 9.2 degrees at the corners. These values use every cycle (1 ms); the CSV files of `--csv` hold every tenth one.
+
+### Without corners
+
+The plan of MoveIt 2 has one or two corners, where the arm almost stops. `arm/level_smooth.py` rounds them off. It averages the path of MoveIt 2 as positions and headings of the hand, which keeps the plate level, and chooses new times within 1 rad/s and 1 rad/s^2. Then it calculates the trajectory that WMX3 makes of these points, a cubic spline that starts and ends at rest, and lets MoveIt 2 check it for collisions every 10 ms. It takes the arguments of `level_plate.py`:
+
+```bash
+ros2 run wmx_r2_observe record_cycles round.csv 25
+python3 arm/level_smooth.py 5 4
+```
+
+With a CSV file from `level_to_rrd.py --csv`, it rounds off the path in that file. `--speed` makes a recording with the speed of the hand:
+
+```bash
+/opt/rerun-venv/bin/python arm/level_to_rrd.py movensys-manipulator level.csv round.csv --speed round.rrd
+```
+
+Of 30 plans, 27 could be rounded off, and 24 of them became shorter. The change of the motion time was between -20 % and +6 %, with a median of -12 %. The calculation and the collision check took 2 s (median) and up to 6 s, so let the recorder wait long enough. In ten runs on WMX3, the plate tilted 0.01 degrees or less, and 3.0 to 4.2 degrees with the acceleration included. WMX3 connects the points with a spline, and the acceleration of a joint was up to 1.2 rad/s^2, as with the plans of MoveIt 2 (up to 1.3). A path that leads the hand close to the space above the base cannot be rounded off, because the hand cannot point straight down there. The program then asks for another plan.
 
 ## From the command line to a program
 
