@@ -1,6 +1,7 @@
 """Turn the moves of the arm and the XY stage (robot.cpp, modes stage-...) into a Rerun recording.
 
-Usage: python stage_to_rrd.py <directory with the CSV files> <movensys-manipulator directory> <new RRD file>
+Usage: python stage_to_rrd.py <directory with the CSV files> <movensys-manipulator directory> <new RRD file> [cam]
+With "cam", the recording shows cam-follow-back.csv, otherwise the event and the spline.
 The 3D model is in https://github.com/movensys/movensys-manipulator (MIT License).
 """
 import sys
@@ -18,25 +19,26 @@ RUNS = {  # File: color, width, name
     "stage-event": ((200, 40, 60), 2, "Event"),
     "stage-spline": ((30, 150, 80), 2, "One spline"),
 }
-ARM = "stage-spline"
+CAM = {"cam-follow-back": ((30, 150, 80), 2, "Electronic cam")}
 STEP = 20  # [ms] between two frames
 
 
-def main(source, model, output):
+def main(source, model, output, cam=False):
+    runs, arm, title = (CAM, "cam-follow-back", "The arm follows the stage") if cam else (RUNS, "stage-spline", "Arm and stage, one spline")
     if output.exists():
         raise SystemExit(f"Output exists: {output}")
     with rr.RecordingStream("wmx3_robot_stage") as stream:
         stream.save(output)
         stream.log("cell", rr.ViewCoordinates.RIGHT_HAND_Z_UP, static=True)
-        for name, (color, width, label) in RUNS.items():
+        for name, (color, width, label) in runs.items():
             angles, stage = read(source / f"{name}.csv")
             first = starts(angles)[0]
             away, hand = distances(angles, stage)
             seconds = (np.arange(len(angles)) - first) / 1000
-            keep = slice(max(first - 100, 0), first + 2100)
+            keep = slice(max(first - 100, 0), first + (5000 if cam else 2100))
             stream.log(f"apart/{name}", rr.SeriesLines(colors=color, names=label, widths=width), static=True)
             stream.send_columns(f"apart/{name}", indexes=[rr.TimeColumn("time", duration=seconds[keep])], columns=rr.Scalars.columns(scalars=away[keep]))
-            if name != ARM:
+            if name != arm:
                 continue
             frames = np.arange(keep.start, min(keep.stop, len(angles)), STEP)
             log_arm(stream, model, seconds[frames], np.radians(angles[frames]), "cell")
@@ -54,7 +56,7 @@ def main(source, model, output):
         stream.log("cell/rails", rr.LineStrips3D(rails, colors=(170, 175, 185), radii=0.006), static=True)
         stream.send_blueprint(rrb.Blueprint(
             rrb.Horizontal(
-                rrb.Spatial3DView(origin="cell", name="Arm and stage, one spline", line_grid=rrb.LineGrid3D(spacing=0.1),
+                rrb.Spatial3DView(origin="cell", name=title, line_grid=rrb.LineGrid3D(spacing=0.1),
                                   eye_controls=rrb.EyeControls3D(position=(1.15, 0.45, 0.75), look_target=(0.25, 0.0, 0.22), eye_up=(0, 0, 1))),
                 rrb.Vertical(
                     rrb.TimeSeriesView(origin="apart", name="Distance between the hand and its mark [mm]", plot_legend=rrb.PlotLegend(rrb.Corner2D.RightTop), axis_y=rrb.ScalarAxis(range=(-0.01, 0.35))),
@@ -63,6 +65,6 @@ def main(source, model, output):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
+    if len(sys.argv) not in (4, 5) or sys.argv[4:] not in ([], ["cam"]):
         raise SystemExit(__doc__)
-    main(*map(Path, sys.argv[1:]))
+    main(*map(Path, sys.argv[1:4]), cam=len(sys.argv) == 5)
