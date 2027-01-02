@@ -30,8 +30,18 @@
 //     corner-bspline   one B-spline with the points of corner-sharp
 //     corner-ptp       two PTP moves, the second one starts 300 ms before the first one ends
 //     corner-overlap-500  two lines added up, the second one starts 500 ms before the first one ends
+//   The arm and an XY stage (axes 6 and 7) move by 300 mm side by side:
+//     stage-calls      StartMotion of the arm, then StartLinearIntplPos of the stage
+//     stage-event      an event starts the stage when the motion of the arm starts
+//     stage-buffer     both calls in one API buffer
+//     stage-buffers    each call in its own API buffer, executed together
+//     stage-spline     one spline for all eight axes
+//                      "stage-buffers-stop" stops both after about 1 s, "stage-buffers-x100" starts 100 moves of 20 mm
+//   ik: what CalcInverseKinematics depends on
 // Simulation only. The files are never overwritten.
 #include <AdvancedMotionApi.h>
+#include <ApiBufferApi.h>
+#include <EventApi.h>
 #include <LogApi.h>
 #include <RobotMotionApi.h>
 
@@ -69,10 +79,11 @@ void check(int code, const std::string& operation) {
 // The memory log of the six joints, from Start to Save.
 class Recorder {
 public:
-    explicit Recorder(WMX3Api& api) : log(&api) {
+    // Axes 0 to 5 are the arm, 6 and 7 the XY stage.
+    explicit Recorder(WMX3Api& api, int count = joint_count) : log(&api), axis_count(count) {
         check(log.OpenMemoryLogBuffer(0), "OpenMemoryLogBuffer");
-        const int selected[joint_count] = {0, 1, 2, 3, 4, 5};
-        AxisSelection axes(joint_count, selected);
+        const int selected[] = {0, 1, 2, 3, 4, 5, 6, 7};
+        AxisSelection axes(axis_count, selected);
         MemoryLogOptions options;
         check(log.SetMemoryLog(0, &axes, &options), "SetMemoryLog");
         check(log.StartMemoryLog(0), "StartMemoryLog");
@@ -102,13 +113,13 @@ public:
         std::ofstream csv(path);
         csv << "cycle";
         for (const char* name : {"position", "velocity"})
-            for (int i = 1; i <= joint_count; ++i) csv << ",joint" << i << '_' << name;
+            for (int i = 1; i <= axis_count; ++i) csv << (i > joint_count ? ",stage" : ",joint") << (i > joint_count ? i - joint_count : i) << '_' << name;
         csv << '\n' << std::fixed << std::setprecision(9);
         for (std::size_t n = 0; n < frames.size(); ++n) {
             if (n && frames[n].cycleCounter != frames[n - 1].cycleCounter + 1) throw std::runtime_error("Cycle gap in the memory log");
             csv << n;
-            for (int i = 0; i < joint_count; ++i) csv << ',' << frames[n].logAxisData[i].commandPos;
-            for (int i = 0; i < joint_count; ++i) csv << ',' << frames[n].logAxisData[i].commandVelocity;
+            for (int i = 0; i < axis_count; ++i) csv << ',' << frames[n].logAxisData[i].commandPos;
+            for (int i = 0; i < axis_count; ++i) csv << ',' << frames[n].logAxisData[i].commandVelocity;
             csv << '\n';
         }
         csv.close();
@@ -122,6 +133,7 @@ private:
         if (reader.joinable()) reader.join();
     }
     Log log;
+    int axis_count;
     std::thread reader;
     std::vector<MemoryLogDatas> frames;
     std::atomic<bool> done{false}, failed{false};
@@ -347,6 +359,239 @@ void run(int argc, char** argv) {
             }
             std::cout << "  StartPTPPos from B with the pose of A returns "
                       << arm.StartPTPPos(PtpMotionParam::PtpPosParam(param.robotParam, param.profile), a) << '\n';
+            continue;
+        }
+        if (mode.rfind("stage-", 0) == 0) {
+            // "stage-buffers-stop.2" writes stage-buffers-stop-2.csv.
+            std::string name = mode;
+            std::replace(name.begin(), name.end(), '.', '-');
+            const auto path = folder / (name + ".csv");
+            if (std::filesystem::exists(path)) throw std::runtime_error("Output exists: " + path.string());
+            const std::string way = mode.substr(6, mode.find_first_of("-.", 6) - 6);
+            const bool stop = mode.find("-stop") != std::string::npos;
+            const auto many = mode.find("-x");
+            const int repeats = many == std::string::npos ? 1 : std::stoi(mode.substr(many + 2));
+            const double length = repeats > 1 ? 20 : 300, speed = 200, strength = 400;  // [mm], [mm/s], [mm/s^2]
+
+            auto& core = robot.mCoreMotion;
+            const int all[] = {0, 1, 2, 3, 4, 5, 6, 7};
+            AxisSelection stage(2, all + joint_count), eight(8, all);
+            for (int i = 6; i < 8; ++i) {
+                check(core.config->SetGearRatio(i, 1000, 1), "SetGearRatio");  // [mm]
+                check(core.axisControl->SetServoOn(i, 1, 5000), "SetServoOn");
+                check(core.home->SetCommandPos(i, 0), "SetCommandPos");
+            }
+            to_angles(ready);
+            auto at = [&](double y) {
+                CartesianPose p = a;
+                p.point.x = 400;
+                p.point.y = 150 - y;
+                return p;
+            };
+            const Angles first = angles_of(at(0));
+            auto profile = param.profile;
+            profile.toolLinearVelocity = speed;
+            profile.toolLinearAcceleration = strength;
+            Motion::LinearIntplCommand line;
+            line.axisCount = 2;
+            line.axis[0] = 6;
+            line.axis[1] = 7;
+            line.target[0] = 0;
+            line.profile.type = ProfileType::Trapezoidal;
+            line.profile.velocity = speed;
+            line.profile.acc = line.profile.dec = strength;
+
+            // For the spline: the same trapezoidal move, a point every 10 ms. Axis 7 moves towards -Y, like the hand.
+            std::vector<AdvMotion::SplinePoint> points;
+            std::vector<double> milliseconds;
+            if (way == "spline") {
+                if (repeats > 1) throw std::runtime_error("stage-spline has no repeats");
+                const double ramp = speed / strength, whole = length / speed + ramp;
+                for (int n = 0; n <= std::lround(whole * 100); ++n) {
+                    const double t = n * 0.01;
+                    const double moved = t < ramp           ? strength * t * t / 2
+                                         : t > whole - ramp ? length - strength * (whole - t) * (whole - t) / 2
+                                                            : speed * (t - ramp / 2);
+                    AdvMotion::SplinePoint point;
+                    const Angles angles = angles_of(at(moved));
+                    std::copy(std::begin(angles.value), std::end(angles.value), point.pos);
+                    point.pos[6] = 0;
+                    point.pos[7] = -moved;
+                    points.push_back(point);
+                    milliseconds.push_back(n * 10.0);
+                }
+            }
+            to_angles(first);
+
+            ApiBuffer buffer(&api);
+            EventControl events(&api);
+            AdvancedMotion advanced(&api);
+            for (unsigned int channel = 0; channel < 2; ++channel) check(buffer.CreateApiBuffer(channel, 1024 * 1024), "CreateApiBuffer");
+            check(advanced.advMotion->CreateSplineBuffer(0, 1000), "CreateSplineBuffer");
+            std::this_thread::sleep_for(200ms);
+            Recorder recorder(api, 8);
+            for (int n = 0; n < repeats; ++n) {
+                const double target = n % 2 ? 0 : length;
+                line.target[1] = -target;
+                if (way != "spline") check(arm.SetMotion(id, TrajectoryMotionParam::TrajectoryLineMotionParam(profile, at(target))), "SetMotion");
+                auto start_arm = [&] { check(arm.StartMotion(id), "StartMotion"); };
+                auto start_stage = [&] { check(core.motion->StartLinearIntplPos(&line), "StartLinearIntplPos"); };
+                auto record = [&](unsigned int channel, auto calls) {
+                    check(buffer.Halt(channel), "Halt");
+                    check(buffer.Clear(channel), "Clear");
+                    check(buffer.StartRecordBufferChannel(channel), "StartRecordBufferChannel");
+                    calls();
+                    check(buffer.EndRecordBufferChannel(), "EndRecordBufferChannel");
+                };
+                if (way == "calls") {
+                    start_arm();
+                    start_stage();
+                } else if (way == "event") {
+                    kinematics::KinematicsEventInput started;
+                    started.robotId = id;
+                    started.triggerType = kinematics::KinematicsEventData::EventTriggerMotionStart;
+                    CoreMotionEventOutput move;
+                    move.outputFunction = CoreMotionEventOutput::StartSinglePos;
+                    auto& command = move.output.startSinglePos;
+                    command = {};
+                    command.axis = 7;
+                    command.target = -target;
+                    command.type = ProfileType::Trapezoidal;
+                    command.velocity = speed;
+                    command.acc = command.dec = strength;
+                    EventOption once;
+                    once.singleShot = once.enable = true;
+                    int event = -1;
+                    check(events.SetEvent(&event, &started, &move, &once), "SetEvent");
+                    std::this_thread::sleep_for(20ms);
+                    start_arm();
+                } else if (way == "buffer") {
+                    record(0, [&] { start_arm(); start_stage(); });
+                    check(buffer.Execute(0u), "Execute");
+                } else if (way == "buffers") {
+                    record(0, start_arm);
+                    record(1, start_stage);
+                    ApiBufferChannelSelection both;
+                    both.channelCount = 2;
+                    both.channel[0] = 0;
+                    both.channel[1] = 1;
+                    check(buffer.Execute(&both), "Execute");
+                } else if (way == "spline") {
+                    AdvMotion::PointTimeSplineCommand command;
+                    command.dimensionCount = 8;
+                    std::copy(std::begin(all), std::end(all), command.axis);
+                    check(advanced.advMotion->StartCSplinePos(0, &command, static_cast<unsigned int>(points.size()), points.data(), milliseconds.data(), nullptr), "StartCSplinePos");
+                } else {
+                    throw std::runtime_error("Unknown mode: " + mode);
+                }
+                if (stop) {
+                    std::this_thread::sleep_for(1000ms);
+                    if (way == "spline") {
+                        check(core.motion->Stop(&eight), "Stop");
+                    } else {
+                        check(arm.StopMotion(id), "StopMotion");
+                        check(core.motion->Stop(&stage), "Stop");
+                    }
+                }
+                std::this_thread::sleep_for(50ms);
+                if (way != "spline") check(arm.Wait(id), "Wait");
+                std::this_thread::sleep_for(20ms);
+                check(core.motion->Wait(&eight), "Wait");
+                std::this_thread::sleep_for(std::chrono::microseconds(20000 + n * 370 % 1000));  // Not always at the same point of the cycle.
+            }
+            print("end", pose());
+            std::cout << "  state " << status.motionState << ", error " << status.motionErrorInfo.errorCode << '\n';
+            recorder.save(path);
+            events.ClearAllEvent();
+            for (unsigned int channel = 0; channel < 2; ++channel) {
+                buffer.Halt(channel);
+                buffer.FreeApiBuffer(channel);
+            }
+            advanced.advMotion->FreeSplineBuffer(0);
+            continue;
+        }
+        if (mode == "ik") {
+            std::cout << std::fixed << std::setprecision(4);
+            auto show = [&](const char* when, const CartesianPose& target) {
+                double angles[joint_count] = {};
+                const int error = arm.CalcInverseKinematics(id, target, angles, joint_count);
+                std::cout << "  " << when << ": " << error;
+                if (error == 0) {
+                    CartesianPose back;
+                    arm.CalcForwardKinematics(id, angles, back);
+                    for (double angle : angles) std::cout << ' ' << angle;
+                    std::cout << " | off by " << std::hypot(back.point.x - target.point.x, back.point.y - target.point.y, back.point.z - target.point.z) << " mm";
+                }
+                std::cout << '\n';
+            };
+            CartesianPose p = a, q = b;
+            p.point.x = q.point.x = 400;
+            p.point.y = 150;
+            q.point.y = -150;
+            to_angles(ready);
+            show("P, arm at ready", p);
+            show("P again", p);
+            show("Q", q);
+            show("P after Q", p);
+            const Angles at_p = angles_of(p), at_q = angles_of(q);
+            to_angles(at_p);
+            show("P, arm at P", p);
+            show("Q, arm at P", q);
+            to_angles(at_q);
+            show("P, arm at Q", p);
+            Angles turned = at_p;
+            turned.value[0] = -170;
+            to_angles(turned);
+            show("P, arm with joint 1 at -170", p);
+            to_angles(at_p);
+            turned = at_p;
+            turned.value[3] = -100;
+            to_angles(turned);
+            show("P, arm with joint 4 at -100", p);
+            to_angles(ready);
+            show("B, arm at ready", b);
+            to_angles(angles_a);
+            show("B, arm at A", b);
+            to_angles(at_p);
+            check(arm.SetMotion(id, TrajectoryMotionParam::TrajectoryLineMotionParam(param.profile, q)), "SetMotion");
+            show("between SetMotion to Q and StartMotion, P", p);
+            print("command after the calculation", pose());
+            check(arm.StartMotion(id), "StartMotion");
+            for (int n = 0; n < 3; ++n) {
+                std::this_thread::sleep_for(400ms);
+                show("P while the arm moves to Q", p);
+            }
+            check(arm.Wait(id), "Wait");
+            print("end of the move to Q", pose());
+            // A tool of 100 mm. P is the place of its tip now.
+            to_angles(at_p);
+            CartesianPose tool;
+            tool.point.z = 100;
+            check(arm.SetToolCoordinate(id, tool), "SetToolCoordinate");
+            std::this_thread::sleep_for(100ms);
+            CartesianPose tip;
+            check(arm.CalcForwardKinematics(id, at_p.value, tip), "CalcForwardKinematics");
+            print("tip of the tool, arm at P", tip);
+            print("robot status", pose());
+            show("P with the tool", p);
+            show("place of the tip with the tool", tip);
+            double angles[joint_count];
+            CartesianPose back;
+            const int error = arm.CalcInverseKinematicsEx(id, &tip, 0, angles, joint_count);
+            if (error == 0) check(arm.CalcForwardKinematics(id, angles, back), "CalcForwardKinematics");
+            std::cout << "  CalcInverseKinematicsEx for the place of the tip: " << error << '\n';
+            print("reaches", back);
+            CartesianPose beside = tip;
+            beside.point.y -= 50;
+            check(arm.SetMotion(id, TrajectoryMotionParam::TrajectoryLineMotionParam(param.profile, beside)), "SetMotion");
+            check(arm.StartMotion(id), "StartMotion");
+            check(arm.Wait(id), "Wait");
+            print("after a line of 50 mm with the tool", pose());
+            check(arm.SetToolCoordinate(id, CartesianPose()), "SetToolCoordinate");
+            std::cout << "  unknown robot: " << arm.CalcInverseKinematics(id + 1, p, angles, joint_count) << '\n';
+            WMX3Api other_api;
+            kinematics::Kinematics unconnected(&other_api);
+            std::cout << "  without CreateDevice: " << unconnected.CalcInverseKinematics(id, p, angles, joint_count) << '\n';
             continue;
         }
         // The L: "corner-wait.2" writes corner-wait-2.csv.

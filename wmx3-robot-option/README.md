@@ -9,6 +9,7 @@ Articles:
 - [Does the hand of a six-axis robot move straight when you give it only the destination?](https://teko.tokyo/en/wmx3/samples/robot-line/)
 - [What happens when the straight line of a six-axis robot goes out of reach on the way?](https://teko.tokyo/en/wmx3/samples/robot-line-limit/)
 - [Does a six-axis robot stop at the corner between two straight lines?](https://teko.tokyo/en/wmx3/samples/robot-corner/)
+- [Can a six-axis robot and an XY stage start in the same cycle?](https://teko.tokyo/en/wmx3/samples/robot-stage/)
 
 ## What you need
 
@@ -95,6 +96,26 @@ An L with legs of 150 and 300 mm, at 200 mm/s and 400 mm/s². `.2` at the end re
 build/robot /opt/wmx3 $P/cr3a_wmx_parameters_deg.xml $P/cr3a_robot_option_parameters.xml logs corner-wait corner-3 corner-sharp corner-ptp corner-overlap-500
 python3 corner.py logs/corner-*.csv
 python3 corner_to_rrd.py logs movensys-manipulator robot-corner.rrd
+```
+
+## With an XY stage
+
+Axes 6 and 7 are an XY stage in mm. The hand and the stage move 300 mm in the same direction, at 200 mm/s and 400 mm/s².
+
+| Mode | How the two start |
+| --- | --- |
+| `stage-calls` | `StartMotion`, then `StartLinearIntplPos` |
+| `stage-event` | An event starts the stage when the motion of the robot starts |
+| `stage-buffer` | Both calls in one API buffer |
+| `stage-buffers` | Each call in its own API buffer, executed together. This does not guarantee the same cycle |
+| `stage-spline` | One spline for all eight axes |
+
+`-stop` stops both after about 1 s. `-x100` starts 100 moves of 20 mm (not for the spline). `ik` shows what the result of `CalcInverseKinematics` depends on.
+
+```bash
+build/robot /opt/wmx3 $P/cr3a_wmx_parameters_deg.xml $P/cr3a_robot_option_parameters.xml logs stage-event stage-event-stop stage-spline stage-buffers-x100 ik
+python3 stage.py logs/stage-*.csv
+python3 stage_to_rrd.py logs movensys-manipulator robot-stage.rrd
 ```
 
 `to_paths.py` writes the positions of the five paths (`joints`, `line`, `arc`, `cspline`, `bspline`) into the small CSV file of the figure in the guide.
