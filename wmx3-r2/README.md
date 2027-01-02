@@ -150,7 +150,7 @@ The patch adds these parameters to `joint_trajectory_controller`. Without them i
 | `sync_partner_axes` | axes that stop together with the own axes |
 | `sync_timeout` | seconds to wait for the partner, 2.0 by default |
 
-A controller with a goal waits until its partner has a goal too. Then both splines are armed with the same trigger, "my bit AND the bit of the partner", and start in the same cycle. If the partner gets no goal, nothing moves and the goal is aborted. If one goal is canceled, all axes stop and the goal of the partner is aborted.
+A controller with a goal waits until its partner has a goal too. Then both splines are armed with the same trigger, "my bit AND the bit of the partner", and start in the same cycle. If the partner gets no goal, nothing moves and the goal is aborted. A goal counts for one start only, so a controller that finishes first cannot start again alone while its partner is still moving. If one goal is canceled, all axes stop and the goal of the partner is aborted.
 
 **Do not call `Stop` on a spline that waits for its trigger.** With WMX3 3.7.0.0 on Linux it blocked the engine, and every call after it timed out. The patch lets the spline start and stops it after 5 ms.
 
@@ -493,14 +493,14 @@ ros2 run wmx_r2_observe record_cycles level.csv 8
 python3 arm/level_plate.py 5 4
 ```
 
-The arguments are the largest tilt in degrees (0: no condition), the number of plans that MoveIt 2 makes at the same time to return the shortest, and a number of tests. With a number of tests, the arm only goes to the start, and the program prints statistics of the plans.
+The arguments are the largest tilt in degrees (0: no condition), the number of searches that MoveIt 2 runs at the same time (by default it also joins parts of the paths they find), and a number of tests. With a number of tests, the arm only goes to the start, and the program prints statistics of the plans.
 
 ```bash
 /opt/rerun-venv/bin/python arm/level_to_rrd.py movensys-manipulator level.csv                    # prints the values
 /opt/rerun-venv/bin/python arm/level_to_rrd.py movensys-manipulator none.csv level.csv level.rrd # no condition, and level
 ```
 
-| Tilt, plans at once | Plans found | Planning [s] | Motion [s] | Largest tilt [deg] |
+| Tilt, searches at once | Plans found | Planning [s] | Motion [s] | Largest tilt [deg] |
 | --- | ---: | ---: | ---: | ---: |
 | no condition, 1 | 73 of 100 | 0.05 | 5.1 | 14 to 110 |
 | 5, 1 | 30 of 30 | 1.2 | 8.2 | 0.4 to 4.5 |
@@ -512,10 +512,10 @@ The times are medians. MoveIt 2 checks the tolerance on each of two axes, so the
 
 ### Without corners
 
-The plan of MoveIt 2 has one or two corners, where the arm almost stops. `arm/level_smooth.py` rounds them off. It averages the path of MoveIt 2 as positions and headings of the hand, which keeps the plate level, lets MoveIt 2 check the new path for collisions, and chooses new times within 1 rad/s and 1 rad/s^2. It takes the arguments of `level_plate.py`:
+The plan of MoveIt 2 has one or two corners, where the arm almost stops. `arm/level_smooth.py` rounds them off. It averages the path of MoveIt 2 as positions and headings of the hand, which keeps the plate level, and chooses new times within 1 rad/s and 1 rad/s^2. Then it calculates the trajectory that WMX3 makes of these points, a cubic spline that starts and ends at rest, and lets MoveIt 2 check it for collisions every 10 ms. It takes the arguments of `level_plate.py`:
 
 ```bash
-ros2 run wmx_r2_observe record_cycles round.csv 15
+ros2 run wmx_r2_observe record_cycles round.csv 25
 python3 arm/level_smooth.py 5 4
 ```
 
@@ -525,7 +525,7 @@ With a CSV file from `level_to_rrd.py --csv`, it rounds off the path in that fil
 /opt/rerun-venv/bin/python arm/level_to_rrd.py movensys-manipulator level.csv round.csv --speed round.rrd
 ```
 
-Of 30 plans, 28 could be rounded off. The median motion time went down from 5.8 to 5.1 s; 2 of the 28 became 2 % longer. The calculation took 1 s (median). In ten runs on WMX3, the plate tilted 0.01 degrees or less, and 1.7 to 3.8 degrees with the acceleration included. WMX3 connects the points with a spline, and the acceleration of a joint was up to 1.2 rad/s^2, as with the plans of MoveIt 2 (up to 1.3). A path that leads the hand close to the space above the base cannot be rounded off, because the hand cannot point straight down there. The program then asks for another plan.
+Of 30 plans, 27 could be rounded off, and 24 of them became shorter. The change of the motion time was between -20 % and +6 %, with a median of -12 %. The calculation and the collision check took 2 s (median) and up to 6 s, so let the recorder wait long enough. In ten runs on WMX3, the plate tilted 0.01 degrees or less, and 3.0 to 4.2 degrees with the acceleration included. WMX3 connects the points with a spline, and the acceleration of a joint was up to 1.2 rad/s^2, as with the plans of MoveIt 2 (up to 1.3). A path that leads the hand close to the space above the base cannot be rounded off, because the hand cannot point straight down there. The program then asks for another plan.
 
 ## From the command line to a program
 

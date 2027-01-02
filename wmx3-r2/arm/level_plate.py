@@ -1,8 +1,8 @@
 """Carry a plate around a box with MoveIt 2, and keep the plate level on the way.
 
 Usage: python3 level_plate.py [largest tilt in degrees] [attempts] [tests]
-The defaults are 5, 4 and 0. With a tilt of 0, MoveIt 2 may tilt the plate as it likes. MoveIt 2 makes as many plans as attempts at the
-same time, and returns the shortest. With a number of tests, the arm only goes to the start, and the program prints how long the plans
+The defaults are 5, 4 and 0. With a tilt of 0, MoveIt 2 may tilt the plate as it likes. MoveIt 2 runs as many searches as attempts at the
+same time, and may join parts of what they find. With a number of tests, the arm only goes to the start, and the program prints how long the plans
 take and how much they tilt the plate. Without it, the arm carries the plate.
 Start "./launch.sh arm" and "ros2 launch arm/moveit/moveit.launch.py" first. Simulation only: nothing holds the plate.
 """

@@ -1,6 +1,6 @@
 --- a/wmx_r2_package/CMakeLists.txt
 +++ b/wmx_r2_package/CMakeLists.txt
-@@ -52,7 +52,7 @@
+@@ -52,7 +52,7 @@ ament_target_dependencies(joint_trajectory_controller
    rclcpp rclcpp_action rclcpp_lifecycle std_msgs std_srvs control_msgs trajectory_msgs
    wmx_r2_message)
  target_include_directories(joint_trajectory_controller PRIVATE include ${WMX3_SDK_PATH}/include ${WMX3_SDK_PATH}/sample/Header)
@@ -24,7 +24,7 @@
    static constexpr unsigned int kMaxTrajectoryPoints = 1000;
  
    explicit JointTrajectoryControllerApi(const rclcpp::Logger & logger);
-@@ -45,6 +45,26 @@
+@@ -45,6 +45,26 @@ public:
  
    int setAxisSelection(const std::vector<int64_t> & axes, std::string & message);
    int getInPos(bool & inPos, std::string & message);
@@ -51,7 +51,7 @@
    int stop(std::string & message);
  
    size_t axisCount() const {return axisCount_;}
-@@ -61,6 +81,8 @@
+@@ -61,6 +81,8 @@ private:
    mutable std::mutex deviceMutex_;
  
    size_t axisCount_ = 0;
@@ -60,7 +60,7 @@
  
    wmx3Api::AxisSelection axisSel_;
    wmx3Api::AdvMotion::PointTimeSplineCommand splineCommand_;
-@@ -70,6 +92,7 @@
+@@ -70,6 +92,7 @@ private:
    wmx3Api::WMX3Api wmx3Lib_;
    wmx3Api::CoreMotion cm_;
    wmx3Api::AdvancedMotion am_;
@@ -68,7 +68,7 @@
  };
  
  class JointTrajectoryController : public rclcpp_lifecycle::LifecycleNode
-@@ -96,6 +119,9 @@
+@@ -96,6 +119,9 @@ private:
    std::vector<std::string> jointNames_;
    std::map<std::string, size_t> columnByName_;
    std::string jointTrajectoryAction_;
@@ -80,7 +80,7 @@
    std::atomic<bool> goalRunning_{false};
 --- a/wmx_r2_package/src/joint_trajectory_controller.cpp
 +++ b/wmx_r2_package/src/joint_trajectory_controller.cpp
-@@ -37,7 +37,7 @@
+@@ -37,7 +37,7 @@ std::string errorToString(int err)
  }  // namespace
  
  JointTrajectoryControllerApi::JointTrajectoryControllerApi(const rclcpp::Logger & logger)
@@ -89,7 +89,7 @@
  {
  }
  
-@@ -73,6 +73,7 @@
+@@ -73,12 +73,23 @@ int JointTrajectoryControllerApi::createDevice(std::string & message)
  
    cm_ = CoreMotion(&wmx3Lib_);
    am_ = AdvancedMotion(&wmx3Lib_);
@@ -97,7 +97,23 @@
  
    err = createSplineBuffer(message);
    if (err != ErrorCode::None) {
-@@ -102,10 +103,10 @@
+     wmx3Lib_.CloseDevice();
+     return err;
+   }
++  if (sync_.enabled) {  // A controller that crashed may have left its flags on.
++    for (const int flag : {Armed, Goal}) {
++      err = memory_.SetMBit(sync_.byte[0], sync_.bit[0] + flag, 0);
++      if (err != ErrorCode::None) {
++        message = "SetMBit failed. Error=" + std::to_string(err) + " (" + errorToString(err) + ")";
++        wmx3Lib_.CloseDevice();
++        return err;
++      }
++    }
++  }
+ 
+   message = "Attached to WMX3 device";
+   RCLCPP_INFO(logger_, "%s", message.c_str());
+@@ -102,10 +113,10 @@ void JointTrajectoryControllerApi::closeDevice()
  
  int JointTrajectoryControllerApi::createSplineBuffer(std::string & message)
  {
@@ -110,7 +126,7 @@
        " (" + errorToString(err) + ")";
      RCLCPP_ERROR(logger_, "%s", message.c_str());
      return err;
-@@ -118,7 +119,7 @@
+@@ -118,7 +129,7 @@ int JointTrajectoryControllerApi::createSplineBuffer(std::string & message)
  
  void JointTrajectoryControllerApi::freeSplineBuffer()
  {
@@ -119,7 +135,7 @@
    if (err != ErrorCode::None) {
      RCLCPP_ERROR(
        logger_, "Failed to free the spline buffer. Error=%d (%s)", err, errorToString(err).c_str());
-@@ -201,9 +202,19 @@
+@@ -201,9 +212,19 @@ int JointTrajectoryControllerApi::startCSplinePos(
      splineTimesMs_[i] = timesMs[i];
    }
  
@@ -141,7 +157,7 @@
    if (err != ErrorCode::None) {
      message = "StartCSplinePos failed. Error=" + std::to_string(err) +
        " (" + errorToString(err) + ")";
-@@ -230,7 +241,9 @@
+@@ -230,7 +251,9 @@ int JointTrajectoryControllerApi::getInPos(bool & inPos, std::string & message)
    }
  
    for (int i = 0; i < axisSel_.axisCount; ++i) {
@@ -152,7 +168,7 @@
        return ErrorCode::None;
      }
    }
-@@ -243,7 +256,11 @@
+@@ -243,7 +266,11 @@ int JointTrajectoryControllerApi::stop(std::string & message)
  {
    std::lock_guard<std::mutex> lock(deviceMutex_);
  
@@ -165,7 +181,7 @@
    if (err != ErrorCode::None) {
      message = "Stop failed. Error=" + std::to_string(err) + " (" + errorToString(err) + ")";
      RCLCPP_ERROR(logger_, "%s", message.c_str());
-@@ -261,12 +278,68 @@
+@@ -261,12 +288,68 @@ int JointTrajectoryControllerApi::stop(std::string & message)
    return ErrorCode::None;
  }
  
@@ -234,7 +250,7 @@
  
    RCLCPP_INFO(
      this->get_logger(), "joint_trajectory_controller is unconfigured, waiting for configure...");
-@@ -298,6 +371,20 @@
+@@ -298,6 +381,20 @@ void JointTrajectoryController::setRosParameter()
    jointTrajectoryAction_ = this->declare_parameter<std::string>(
      "joint_trajectory_action", "/joint_trajectory_action/no_param");
  
@@ -255,7 +271,7 @@
    if (!jointNames_.empty() && jointNames_.size() != jointAxes_.size()) {
      RCLCPP_ERROR(
        this->get_logger(),
-@@ -627,14 +714,57 @@
+@@ -627,14 +724,63 @@ void JointTrajectoryController::executeGoal(std::shared_ptr<GoalHandleFJT> goalH
    }
  
    RCLCPP_INFO(this->get_logger(), "Command Start!!!");
@@ -314,11 +330,17 @@
 +      fail(FollowJointTrajectory::Result::INVALID_GOAL, true);
 +      return;
 +    }
++    // Both have started. The goal is used up: a new goal of the partner must wait for a new goal here.
++    err = api_->setFlag(JointTrajectoryControllerApi::Goal, false, message);
++    if (err != ErrorCode::None) {
++      fail(err, true);
++      return;
++    }
 +  }
  
    while (true) {
      if (!isNodeActive_.load()) {
-@@ -668,6 +798,17 @@
+@@ -668,6 +814,17 @@ void JointTrajectoryController::executeGoal(std::shared_ptr<GoalHandleFJT> goalH
      std::this_thread::sleep_for(std::chrono::milliseconds(10));
    }
  
